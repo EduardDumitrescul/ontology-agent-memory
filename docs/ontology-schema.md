@@ -1,7 +1,7 @@
 # Domain Ontology & Interface Schema
 
 **Author:** dveduard | **Reviewers:** NONE  
-**Status:** Approved | **References:** [Architectural Study](./architectural-study.md)
+**Status:** Approved | **References:** [Architectural Study](./architectural-study.md) · [Evaluation Benchmark](./evaluation-benchmark.md)
 
 ---
 

@@ -4,6 +4,7 @@
 
 - [Architectural Study](docs/architectural-study.md) — One-page overview: problem, operational vs. governed architectures, trade-offs, and verdict.
 - [Ontology Schema](docs/ontology-schema.md) — Shared Enterprise IT ontology (`erDiagram`), memory layers with access patterns, and MCP interface contract.
+- [Evaluation Benchmark](docs/evaluation-benchmark.md) — Synthetic dataset spec, 12 benchmark scenarios, and scoring metrics.
 
 ## Project Requirements (Cloud Computing · Master 2026–2027)
 

@@ -1,7 +1,7 @@
 # Ontology as Agent Memory: Operational vs. Governed Architecture
 
 **Author:** dveduard | **Reviewers:** NONE  
-**Status:** Approved | **References:** [Ontology Schema](./ontology-schema.md)
+**Status:** Approved | **References:** [Ontology Schema](./ontology-schema.md) · [Evaluation Benchmark](./evaluation-benchmark.md)
 
 ---
 
