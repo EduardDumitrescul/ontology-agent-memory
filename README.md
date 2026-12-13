@@ -1,5 +1,9 @@
 # Ontology as Agent Memory: Operational Architecture (Azure Cosmos DB + MCP) vs. Governed Architecture (Databricks + Genie)
 
+## Project Documentation
+
+- [Architectural Study](docs/architectural-study.md) — One-page overview: problem, operational vs. governed architectures, trade-offs, and verdict.
+
 ## Project Requirements (Cloud Computing · Master 2026–2027)
 
 Extracted from [Proces_finalizare_curs_Cloud_Computing_2026_2027.pdf](./Proces_finalizare_curs_Cloud_Computing_2026_2027.pdf).
