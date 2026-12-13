@@ -1,0 +1,113 @@
+{
+  "novel_root_causes": [
+    "Zero-day gRPC HTTP/2 framing reset",
+    "BGP route leak causing cross-AZ packet drop",
+    "HSM key-rotation deadlock on signing nodes"
+  ],
+  "slas": [
+    {
+      "sla_id": "sla-enterprise",
+      "tier": "Enterprise",
+      "response_target_min": 15,
+      "resolution_target_min": 60,
+      "escalation_channel": "#sev1-enterprise"
+    },
+    {
+      "sla_id": "sla-business",
+      "tier": "Business",
+      "response_target_min": 30,
+      "resolution_target_min": 180,
+      "escalation_channel": "#ops-business"
+    },
+    {
+      "sla_id": "sla-standard",
+      "tier": "Standard",
+      "response_target_min": 60,
+      "resolution_target_min": 480,
+      "escalation_channel": "#ops-standard"
+    }
+  ],
+  "customers": [
+    {"customer_id": "cust-01", "name": "Acme Global Bank", "tier": "Enterprise", "region": "eu-west"},
+    {"customer_id": "cust-02", "name": "Helios Health Systems", "tier": "Enterprise", "region": "us-east"},
+    {"customer_id": "cust-03", "name": "Nordic Telecom", "tier": "Enterprise", "region": "eu-north"},
+    {"customer_id": "cust-04", "name": "Apex Logistics", "tier": "Enterprise", "region": "us-west"},
+    {"customer_id": "cust-05", "name": "Meridian Energy", "tier": "Enterprise", "region": "eu-central"},
+    {"customer_id": "cust-06", "name": "Cobalt Retail", "tier": "Business", "region": "us-east"},
+    {"customer_id": "cust-07", "name": "Vanguard Media", "tier": "Business", "region": "eu-west"},
+    {"customer_id": "cust-08", "name": "Stratos Cloud Ops", "tier": "Business", "region": "us-west"},
+    {"customer_id": "cust-09", "name": "Lumina Biotech", "tier": "Business", "region": "eu-central"},
+    {"customer_id": "cust-10", "name": "Orion FinTech", "tier": "Business", "region": "ap-south"},
+    {"customer_id": "cust-11", "name": "Cedar Education", "tier": "Standard", "region": "us-east"},
+    {"customer_id": "cust-12", "name": "Harbor Travel", "tier": "Standard", "region": "eu-west"},
+    {"customer_id": "cust-13", "name": "Pixel Studio", "tier": "Standard", "region": "us-west"},
+    {"customer_id": "cust-14", "name": "Summit Manufacturing", "tier": "Standard", "region": "eu-central"},
+    {"customer_id": "cust-15", "name": "Boreal Analytics", "tier": "Standard", "region": "eu-north"}
+  ],
+  "services": [
+    {"service_id": "svc-auth", "name": "Auth API", "criticality": "Tier-0", "owner_team": "identity", "sla_id": "sla-enterprise"},
+    {"service_id": "svc-gateway", "name": "API Gateway", "criticality": "Tier-0", "owner_team": "edge", "sla_id": "sla-enterprise"},
+    {"service_id": "svc-payments", "name": "Payments Core", "criticality": "Tier-0", "owner_team": "billing", "sla_id": "sla-enterprise"},
+    {"service_id": "svc-ledger", "name": "Ledger DB", "criticality": "Tier-0", "owner_team": "billing", "sla_id": "sla-enterprise"},
+    {"service_id": "svc-checkout", "name": "Checkout Service", "criticality": "Tier-1", "owner_team": "commerce", "sla_id": "sla-business"},
+    {"service_id": "svc-orders", "name": "Order Pipeline", "criticality": "Tier-1", "owner_team": "commerce", "sla_id": "sla-business"},
+    {"service_id": "svc-billing", "name": "Invoicing API", "criticality": "Tier-1", "owner_team": "billing", "sla_id": "sla-business"},
+    {"service_id": "svc-notify", "name": "Notification Hub", "criticality": "Tier-1", "owner_team": "comms", "sla_id": "sla-business"},
+    {"service_id": "svc-search", "name": "Catalog Search", "criticality": "Tier-2", "owner_team": "discovery", "sla_id": "sla-standard"},
+    {"service_id": "svc-analytics", "name": "Usage Analytics", "criticality": "Tier-2", "owner_team": "data", "sla_id": "sla-standard"},
+    {"service_id": "svc-portal", "name": "Customer Portal", "criticality": "Tier-2", "owner_team": "web", "sla_id": "sla-standard"},
+    {"service_id": "svc-audit", "name": "Audit Archive", "criticality": "Tier-2", "owner_team": "security", "sla_id": "sla-standard"}
+  ],
+  "tier_subscriptions": {
+    "Enterprise": ["svc-auth", "svc-gateway", "svc-payments", "svc-checkout", "svc-portal"],
+    "Business": ["svc-gateway", "svc-checkout", "svc-orders", "svc-billing", "svc-notify"],
+    "Standard": ["svc-search", "svc-portal", "svc-analytics"]
+  },
+  "service_dependencies": [
+    {"service_id": "svc-gateway", "depends_on_service_id": "svc-auth"},
+    {"service_id": "svc-payments", "depends_on_service_id": "svc-auth"},
+    {"service_id": "svc-payments", "depends_on_service_id": "svc-ledger"},
+    {"service_id": "svc-checkout", "depends_on_service_id": "svc-gateway"},
+    {"service_id": "svc-checkout", "depends_on_service_id": "svc-payments"},
+    {"service_id": "svc-orders", "depends_on_service_id": "svc-checkout"},
+    {"service_id": "svc-orders", "depends_on_service_id": "svc-notify"},
+    {"service_id": "svc-billing", "depends_on_service_id": "svc-ledger"},
+    {"service_id": "svc-billing", "depends_on_service_id": "svc-notify"},
+    {"service_id": "svc-portal", "depends_on_service_id": "svc-gateway"},
+    {"service_id": "svc-portal", "depends_on_service_id": "svc-search"},
+    {"service_id": "svc-analytics", "depends_on_service_id": "svc-orders"},
+    {"service_id": "svc-audit", "depends_on_service_id": "svc-auth"}
+  ],
+  "failure_modes": [
+    {
+      "root_cause": "Token cache exhaustion",
+      "symptoms": "503 errors on login and JWT validation timeouts; Redis memory > 95%",
+      "mitigation_steps": "1. Inspect Redis memory.\n2. Evict expired sessions.\n3. Restart auth pods."
+    },
+    {
+      "root_cause": "Connection pool saturation",
+      "symptoms": "High p99 DB latency and SQL timeout exceptions across API workers",
+      "mitigation_steps": "1. Check active connections.\n2. Kill idle-in-tx.\n3. Increase pool cap."
+    },
+    {
+      "root_cause": "TLS certificate expiry",
+      "symptoms": "Handshake failures and 502 Bad Gateway responses from ingress",
+      "mitigation_steps": "1. Verify cert expiry.\n2. Trigger cert-manager renewal.\n3. Reload ingress."
+    },
+    {
+      "root_cause": "Memory leak in worker",
+      "symptoms": "OOMKilled pods and steadily climbing RSS memory over 6 hours",
+      "mitigation_steps": "1. Capture heap profile.\n2. Drain affected worker.\n3. Rollback last deploy."
+    },
+    {
+      "root_cause": "Rate limiter misconfiguration",
+      "symptoms": "Spike in HTTP 429 responses for valid Enterprise API keys",
+      "mitigation_steps": "1. Diff rate-limit config.\n2. Restore tier quotas.\n3. Flush edge cache."
+    },
+    {
+      "root_cause": "Dead-letter queue backlog",
+      "symptoms": "Delayed webhook deliveries and growing message age in broker",
+      "mitigation_steps": "1. Inspect poison messages.\n2. Scale consumers.\n3. Replay DLQ safely."
+    }
+  ]
+}
