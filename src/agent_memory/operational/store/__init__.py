@@ -1,4 +1,4 @@
-"""Operational memory store protocols, DTOs, and embedding helpers."""
+"""Operational memory store protocols, DTOs, embeddings, and LocalCosmosStore."""
 
 from agent_memory.operational.store.embeddings import (
     DEFAULT_EMBEDDING_DIM,
@@ -8,6 +8,10 @@ from agent_memory.operational.store.embeddings import (
     cosine_similarity,
     hybrid_similarity_score,
     lexical_overlap_score,
+)
+from agent_memory.operational.store.local_store import (
+    CATALOG_PARTITION_KEY,
+    LocalCosmosStore,
 )
 from agent_memory.operational.store.protocols import (
     DEFAULT_AGENT_ID,
@@ -27,6 +31,7 @@ from agent_memory.operational.store.protocols import (
 )
 
 __all__ = [
+    "CATALOG_PARTITION_KEY",
     "ConcurrencyConflictError",
     "DEFAULT_AGENT_ID",
     "DEFAULT_EMBEDDING_DIM",
@@ -40,6 +45,7 @@ __all__ = [
     "EntityNotFoundError",
     "IncidentContext",
     "IncidentRecord",
+    "LocalCosmosStore",
     "OntologyStore",
     "OperationMetrics",
     "RunbookMatch",
