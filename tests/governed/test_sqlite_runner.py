@@ -100,6 +100,27 @@ class TestSqliteGovernedRunnerSkeleton:
         }
         assert tuple(r[0] for r in uncovered) == gt.uncovered_tier0_service_ids
 
+    def test_mttr_and_sla_breach_views_match_ground_truth(self) -> None:
+        dataset = generate_dataset()
+        gt = compute_ground_truth(
+            dataset, GroundTruthConfig(reference_time=DEFAULT_REFERENCE_TIME)
+        )
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(dataset, DEFAULT_REFERENCE_TIME)
+            mttr = runner.query(
+                "SELECT criticality, mttr_min FROM gold_v_mttr_by_criticality_30d"
+            ).rows
+            breaches = runner.query(
+                "SELECT tier, breach_rate FROM gold_v_sla_breach_rate_by_tier"
+            ).rows
+
+        assert {r[0]: r[1] for r in mttr} == {
+            k.value: v for k, v in gt.mttr_by_criticality_30d.items()
+        }
+        assert {r[0]: r[1] for r in breaches} == {
+            k.value: v for k, v in gt.sla_breach_rate_by_tier.items()
+        }
+
     def test_closes_connection_on_context_exit(self) -> None:
         with SqliteGovernedRunner() as runner:
             runner.load_dataset(make_empty_dataset(), BASE_TIME)

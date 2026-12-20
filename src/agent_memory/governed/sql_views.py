@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from agent_memory.data.ground_truth import APPROACHING_SLA_RATIO
+from agent_memory.data.ground_truth import (
+    APPROACHING_SLA_RATIO,
+    MTTR_WINDOW_DAYS,
+)
 
 # SQLite views mirror ground_truth.py 1:1 using julianday() for timezone-safe math.
 # Databricks/Spark SQL callers should apply ORDER BY in outer queries.
@@ -60,6 +63,65 @@ GOLD_VIEW_DEFINITIONS: tuple[tuple[str, str], ...] = (
         WHERE rn = 1
           AND runbook_id IS NULL
         ORDER BY service_id ASC
+        """,
+    ),
+    (
+        "gold_v_mttr_by_criticality_30d",
+        f"""
+        CREATE VIEW gold_v_mttr_by_criticality_30d AS
+        SELECT
+            s.criticality,
+            ROUND(
+                AVG((julianday(i.resolved_at) - julianday(i.opened_at)) * 1440.0),
+                2
+            ) AS mttr_min,
+            COUNT(*) AS resolved_count
+        FROM silver_incidents i
+        JOIN silver_services s ON s.service_id = i.service_id
+        JOIN silver_metadata m ON m.key = 'reference_time'
+        WHERE i.status = 'RESOLVED'
+          AND i.resolved_at IS NOT NULL
+          AND julianday(i.opened_at) >= julianday(m.value) - {MTTR_WINDOW_DAYS}.0
+        GROUP BY s.criticality
+        ORDER BY s.criticality ASC
+        """,
+    ),
+    (
+        "gold_v_sla_breach_rate_by_tier",
+        """
+        CREATE VIEW gold_v_sla_breach_rate_by_tier AS
+        WITH tier_services AS (
+            SELECT DISTINCT c.tier, sub.service_id
+            FROM silver_subscriptions sub
+            JOIN silver_customers c ON c.customer_id = sub.customer_id
+        ),
+        tier_incidents AS (
+            SELECT
+                ts.tier,
+                (julianday(i.resolved_at) - julianday(i.opened_at)) * 1440.0
+                    AS duration_min,
+                sl.resolution_target_min
+            FROM tier_services ts
+            JOIN silver_incidents i ON i.service_id = ts.service_id
+            JOIN silver_slas sl ON sl.tier = ts.tier
+            WHERE i.status = 'RESOLVED'
+              AND i.resolved_at IS NOT NULL
+        )
+        SELECT
+            tier,
+            ROUND(
+                CAST(
+                    SUM(
+                        CASE WHEN duration_min > resolution_target_min THEN 1 ELSE 0 END
+                    )
+                    AS REAL
+                ) / COUNT(*),
+                4
+            ) AS breach_rate,
+            COUNT(*) AS resolved_count
+        FROM tier_incidents
+        GROUP BY tier
+        ORDER BY tier ASC
         """,
     ),
 )
