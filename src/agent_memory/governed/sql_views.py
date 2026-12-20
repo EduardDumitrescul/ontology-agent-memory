@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from agent_memory.data.ground_truth import (
     APPROACHING_SLA_RATIO,
+    ESCALATION_WINDOW_DAYS,
     MTTR_WINDOW_DAYS,
+    TOP_P1_SERVICE_LIMIT,
 )
 
 # SQLite views mirror ground_truth.py 1:1 using julianday() for timezone-safe math.
@@ -122,6 +124,57 @@ GOLD_VIEW_DEFINITIONS: tuple[tuple[str, str], ...] = (
         FROM tier_incidents
         GROUP BY tier
         ORDER BY tier ASC
+        """,
+    ),
+    (
+        "gold_v_top_p1_services",
+        f"""
+        CREATE VIEW gold_v_top_p1_services AS
+        WITH cause_counts AS (
+            SELECT service_id, root_cause, COUNT(*) AS cause_count
+            FROM silver_incidents
+            WHERE severity = 'P1'
+            GROUP BY service_id, root_cause
+        ),
+        top_causes AS (
+            SELECT
+                service_id,
+                root_cause AS top_root_cause,
+                ROW_NUMBER() OVER (
+                    PARTITION BY service_id
+                    ORDER BY cause_count DESC, root_cause ASC
+                ) AS rn
+            FROM cause_counts
+        ),
+        service_totals AS (
+            SELECT service_id, COUNT(*) AS p1_count
+            FROM silver_incidents
+            WHERE severity = 'P1'
+            GROUP BY service_id
+        )
+        SELECT st.service_id, st.p1_count, tc.top_root_cause
+        FROM service_totals st
+        JOIN top_causes tc ON tc.service_id = st.service_id AND tc.rn = 1
+        ORDER BY st.p1_count DESC, st.service_id ASC
+        LIMIT {TOP_P1_SERVICE_LIMIT}
+        """,
+    ),
+    (
+        "gold_v_escalations_by_team_90d",
+        f"""
+        CREATE VIEW gold_v_escalations_by_team_90d AS
+        SELECT
+            s.owner_team,
+            COUNT(*) AS escalation_count
+        FROM silver_agent_actions a
+        JOIN silver_incidents i ON i.incident_id = a.incident_id
+        JOIN silver_services s ON s.service_id = i.service_id
+        JOIN silver_metadata m ON m.key = 'reference_time'
+        WHERE a.action_type = 'ESCALATE'
+          AND julianday(a.executed_at)
+              >= julianday(m.value) - {ESCALATION_WINDOW_DAYS}.0
+        GROUP BY s.owner_team
+        ORDER BY s.owner_team ASC
         """,
     ),
 )

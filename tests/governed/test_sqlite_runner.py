@@ -121,6 +121,27 @@ class TestSqliteGovernedRunnerSkeleton:
             k.value: v for k, v in gt.sla_breach_rate_by_tier.items()
         }
 
+    def test_top_p1_and_escalations_views_match_ground_truth(self) -> None:
+        dataset = generate_dataset()
+        gt = compute_ground_truth(
+            dataset, GroundTruthConfig(reference_time=DEFAULT_REFERENCE_TIME)
+        )
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(dataset, DEFAULT_REFERENCE_TIME)
+            top_rows = runner.query(
+                "SELECT service_id, p1_count, top_root_cause "
+                "FROM gold_v_top_p1_services"
+            ).rows
+            escalations = runner.query(
+                "SELECT owner_team, escalation_count "
+                "FROM gold_v_escalations_by_team_90d"
+            ).rows
+
+        assert top_rows == tuple(
+            (s.service_id, s.p1_count, s.top_root_cause) for s in gt.top_p1_services
+        )
+        assert {r[0]: r[1] for r in escalations} == gt.escalations_by_team_90d
+
     def test_closes_connection_on_context_exit(self) -> None:
         with SqliteGovernedRunner() as runner:
             runner.load_dataset(make_empty_dataset(), BASE_TIME)
