@@ -2,13 +2,37 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import fields
 from datetime import datetime
-from typing import Any
+from typing import Any, get_type_hints
 
-from agent_memory.data.models import OntologyDataset
+from agent_memory.data.models import (
+    SLA,
+    AgentAction,
+    Customer,
+    Incident,
+    OntologyDataset,
+    Runbook,
+    Service,
+    ServiceDependency,
+    Subscription,
+    serialize_record,
+)
 from agent_memory.governed.protocol import QueryResult
+
+_TABLE_SPECS: tuple[tuple[str, type[Any]], ...] = (
+    ("customers", Customer),
+    ("slas", SLA),
+    ("services", Service),
+    ("subscriptions", Subscription),
+    ("service_dependencies", ServiceDependency),
+    ("runbooks", Runbook),
+    ("incidents", Incident),
+    ("agent_actions", AgentAction),
+)
 
 _ALLOWED_READ_ACTIONS = frozenset(
     {
@@ -42,12 +66,16 @@ class SqliteGovernedRunner:
         self._conn.close()
 
     def load_dataset(self, dataset: OntologyDataset, reference_time: datetime) -> None:
-        """Validate inputs and load an OntologyDataset into Bronze, Silver, and Gold."""
+        """Ingest an OntologyDataset into Bronze and typed, deduplicated Silver."""
         if reference_time.tzinfo is None:
             raise ValueError("reference_time must be timezone-aware")
-        # TODO: ingest Bronze raw JSON and typed/deduplicated Silver tables.
-        # TODO: create certified Gold analytical views.
-        _ = dataset
+        _validate_unique_sla_tiers(dataset)
+
+        with self._conn:
+            self._reset_schema()
+            self._load_bronze(dataset)
+            self._build_silver(reference_time)
+            # TODO: create certified Gold analytical views.
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> QueryResult:
         """Execute a single read-only SQL query and return an immutable QueryResult."""
@@ -79,3 +107,65 @@ class SqliteGovernedRunner:
             "ORDER BY name ASC"
         )
         return tuple(row[0] for row in cursor.fetchall())
+
+    def _reset_schema(self) -> None:
+        for name, _ in _TABLE_SPECS:
+            self._conn.execute(f"DROP TABLE IF EXISTS silver_{name}")
+            self._conn.execute(f"DROP TABLE IF EXISTS bronze_{name}")
+        self._conn.execute("DROP TABLE IF EXISTS silver_metadata")
+
+    def _load_bronze(self, dataset: OntologyDataset) -> None:
+        """Store raw JSON payloads per entity collection for replay and audit."""
+        for name, _ in _TABLE_SPECS:
+            self._conn.execute(f"CREATE TABLE bronze_{name} (raw_json TEXT NOT NULL)")
+            records = getattr(dataset, name)
+            self._conn.executemany(
+                f"INSERT INTO bronze_{name} (raw_json) VALUES (?)",
+                ((json.dumps(serialize_record(item)),) for item in records),
+            )
+
+    def _build_silver(self, reference_time: datetime) -> None:
+        """Materialize metadata and typed, deduplicated Silver ontology tables."""
+        self._conn.execute(
+            "CREATE TABLE silver_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        self._conn.execute(
+            "INSERT INTO silver_metadata (key, value) VALUES (?, ?)",
+            ("reference_time", reference_time.isoformat()),
+        )
+        for name, model_cls in _TABLE_SPECS:
+            self._build_silver_table(name, model_cls)
+
+    def _build_silver_table(self, name: str, model_cls: type[Any]) -> None:
+        """Create and populate one typed Silver table, deduplicating identical rows."""
+        hints = get_type_hints(model_cls)
+        cols = tuple(f.name for f in fields(model_cls))
+        col_defs = ", ".join(
+            f"{col} {'INTEGER' if hints.get(col) is int else 'TEXT'}" for col in cols
+        )
+        self._conn.execute(f"CREATE TABLE silver_{name} ({col_defs})")
+
+        raw_rows = self._conn.execute(f"SELECT raw_json FROM bronze_{name}").fetchall()
+        seen: set[tuple[Any, ...]] = set()
+        parsed_rows: list[tuple[Any, ...]] = []
+        for (raw_json,) in raw_rows:
+            record = json.loads(raw_json)
+            row = tuple(record[col] for col in cols)
+            if row not in seen:
+                seen.add(row)
+                parsed_rows.append(row)
+
+        placeholders = ", ".join("?" for _ in cols)
+        self._conn.executemany(
+            f"INSERT INTO silver_{name} ({', '.join(cols)}) VALUES ({placeholders})",
+            parsed_rows,
+        )
+
+
+def _validate_unique_sla_tiers(dataset: OntologyDataset) -> None:
+    """Prevent join fan-out in tier-level SLA views by enforcing 1 SLA per tier."""
+    seen: set[str] = set()
+    for sla in dataset.slas:
+        if sla.tier.value in seen:
+            raise ValueError(f"Duplicate SLA definition for tier: {sla.tier.value}")
+        seen.add(sla.tier.value)

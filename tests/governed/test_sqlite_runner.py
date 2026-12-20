@@ -4,8 +4,9 @@ import sqlite3
 from datetime import datetime
 
 import pytest
-from helpers import BASE_TIME, make_empty_dataset
+from helpers import BASE_TIME, make_empty_dataset, make_mini_dataset
 
+from agent_memory.data.models import SLA, CustomerTier
 from agent_memory.governed.protocol import QueryResult
 from agent_memory.governed.sqlite_runner import SqliteGovernedRunner
 
@@ -32,7 +33,43 @@ class TestSqliteGovernedRunnerSkeleton:
                 {"total": 42}
             ]
             assert runner.query("SELECT(1)").rows == ((1,),)
-            assert runner.list_tables() == ()
+            assert "bronze_incidents" in runner.list_tables()
+            assert "silver_incidents" in runner.list_tables()
+            assert "silver_metadata" in runner.list_tables()
+
+    def test_deduplicates_duplicate_records_in_silver(self) -> None:
+        base = make_mini_dataset()
+        ds = make_mini_dataset(customers=(*base.customers, base.customers[0]))
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(ds, BASE_TIME)
+            bronze_cnt = runner.query("SELECT COUNT(*) FROM bronze_customers").rows[0][
+                0
+            ]
+            silver_cnt = runner.query("SELECT COUNT(*) FROM silver_customers").rows[0][
+                0
+            ]
+
+        assert bronze_cnt == len(base.customers) + 1
+        assert silver_cnt == len(base.customers)
+
+    def test_reload_dataset_replaces_previous_state_cleanly(self) -> None:
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(make_mini_dataset(), BASE_TIME)
+            runner.load_dataset(make_empty_dataset(), BASE_TIME)
+            count = runner.query("SELECT COUNT(*) FROM silver_incidents").rows[0][0]
+
+        assert count == 0
+
+    def test_rejects_duplicate_sla_for_same_tier(self) -> None:
+        dup_slas = (
+            SLA("sla-ent-1", CustomerTier.ENTERPRISE, 10, 60, "#ent-1"),
+            SLA("sla-ent-2", CustomerTier.ENTERPRISE, 15, 90, "#ent-2"),
+        )
+        with (
+            SqliteGovernedRunner() as runner,
+            pytest.raises(ValueError, match="Duplicate SLA"),
+        ):
+            runner.load_dataset(make_mini_dataset(slas=dup_slas), BASE_TIME)
 
     def test_closes_connection_on_context_exit(self) -> None:
         with SqliteGovernedRunner() as runner:
