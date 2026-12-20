@@ -1,9 +1,15 @@
 """12-scenario benchmark runner and comparative report generator."""
 
+from agent_memory.eval.governed_eval import evaluate_governed
 from agent_memory.eval.models import (
     ScenarioEvaluation,
     ScenarioStatus,
     format_scorecard,
 )
 
-__all__ = ["ScenarioEvaluation", "ScenarioStatus", "format_scorecard"]
+__all__ = [
+    "ScenarioEvaluation",
+    "ScenarioStatus",
+    "evaluate_governed",
+    "format_scorecard",
+]
