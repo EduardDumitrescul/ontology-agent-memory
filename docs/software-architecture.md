@@ -40,7 +40,7 @@ flowchart TB
 
 - **Ontology & Dataset** *(`src/data/`)* — Immutable (`frozen=True`) domain models matching [Ontology Schema](./ontology-schema.md), deterministic synthetic generator (JSON + CSV), and ground-truth expectations. Zero cloud/LLM dependencies.
 - **Operational Memory** *(`src/operational/store/`)* — `OntologyStore` & `EmbeddingProvider` protocols with drop-in local Cosmos-compatible (`_etag` `412`, partition routing, vector search) and `azure-cosmos` backends.
-- **Agent Tool Interface** *(`src/operational/mcp/`)* — FastMCP server exposing the 5 typed read/write tools and `ontology://schema` resource over `OntologyStore`.
+- **Agent Tool Interface** *(`src/operational/mcp/`)* — FastMCP server exposing the 6 typed read/write tools and `ontology://schema` resource over `OntologyStore`.
 - **Support Agent** *(`src/operational/agent/`)* — `LLMClient` protocol with Gemini free-tier primary and local Ollama (`gemma4:e4b`) fallback, invoking tools via MCP.
 - **Governed Memory & Analytics** *(`src/governed/`)* — Bronze → Silver → Gold transforms, certified SQL views, `GovernedRunner` protocol (local SQL runner + Databricks Free Edition / Unity Catalog / Genie export).
 - **Benchmark Runner** *(`src/eval/`)* — Executes all 12 scenarios from [Evaluation Benchmark](./evaluation-benchmark.md) against both stacks and outputs latency, accuracy, concurrency, and governance metrics.
