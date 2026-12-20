@@ -18,4 +18,5 @@ Run the Governed Memory architecture on **Databricks Free Edition** (\$0, no cre
 5. **Create an AI/BI Genie Space:**
    - Go to **Genie → New** and attach the tables listed in [`02_genie_instructions.md`](./02_genie_instructions.md).
    - Paste the **Genie Instructions** into *Settings → Instructions*.
-   - Run the 12 benchmark prompts, recording **generated SQL**, **wall-clock latency (seconds)**, and **PASS / PARTIAL / FAIL / UNSUPPORTED** against `ground_truth.py`.
+   - Register the 10 read/analytical benchmark questions and reference SQL from [`03_genie_benchmarks.md`](./03_genie_benchmarks.md), run them, and test Scenarios 3 & 4 in chat.
+   - See recorded results, latency breakdown, ablation notes, and the lineage graph in [`docs/governed-results.md`](../docs/governed-results.md).

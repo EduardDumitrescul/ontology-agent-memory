@@ -15,8 +15,11 @@ Paste these instructions into your Databricks Free Edition **AI/BI Genie Space**
 - **MTTR** = average resolution duration in minutes (`TIMESTAMPDIFF(SECOND, opened_at, resolved_at) / 60.0`) over `status = 'RESOLVED'` incidents opened within 30 days of `reference_time`. Prefer `gold_v_mttr_by_criticality_30d`.
 - **SLA response status** classifies active incidents (`status <> 'RESOLVED'`) as `BREACHED` (`elapsed > response_target_min`), `APPROACHING` (`elapsed >= 0.60 * response_target_min`), or `WITHIN_TARGET`. Prefer `gold_v_incident_sla_status`.
 - **SLA breach rate by tier** compares each tier's subscribed services' resolved incidents against **that customer tier's own SLA** (`silver_slas.resolution_target_min`). Prefer `gold_v_sla_breach_rate_by_tier`.
+- **Top 3 P1 services & root causes** must break ties alphabetically (`p1_count DESC, service_id ASC` and `cause_count DESC, root_cause ASC`). Always query `gold_v_top_p1_services` instead of aggregating `silver_incidents`.
+- **Uncovered Tier-0 services** checks each Tier-0 service's most recent P1 incident (`opened_at DESC, incident_id DESC`) for `runbook_id IS NULL`. Prefer `gold_v_uncovered_tier0_services`.
+- **90-day escalations by owner team** counts `action_type = 'ESCALATE'` actions with `executed_at` within 90 days of `reference_time`. Prefer `gold_v_escalations_by_team_90d`.
 - **Past agent action outcomes** count actions on `status = 'RESOLVED'` incidents only.
-- **Dependency direction:** in `silver_service_dependencies`, `service_id` depends on `depends_on_service_id`.
+- **Dependency direction & recursion:** in `silver_service_dependencies`, `service_id` depends on `depends_on_service_id`. For any **upstream**, **downstream**, or **transitive** dependency question, always use `WITH RECURSIVE` with `UNION ALL` (never a 1-hop join; Databricks SQL does not allow `UNION` inside recursive CTEs) and apply `SELECT DISTINCT` in the outer query.
 
 ## Benchmark Prompts to Run in Genie
 
