@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from helpers import BASE_TIME, make_empty_dataset, make_mini_dataset
+from operational.store.fake_cosmos import FakeCosmosContainer
 
 from agent_memory.data.generator import DEFAULT_REFERENCE_TIME, generate_dataset
 from agent_memory.data.ground_truth import (
@@ -32,6 +33,7 @@ from agent_memory.data.models import (
 )
 from agent_memory.operational.store import (
     DEFAULT_AGENT_ID,
+    AzureCosmosStore,
     ConcurrencyConflictError,
     EntityNotFoundError,
     LocalCosmosStore,
@@ -133,10 +135,12 @@ def _dataset_with_naive_action_time() -> OntologyDataset:
     return make_mini_dataset(agent_actions=(*base.agent_actions, naive_act))
 
 
-@pytest.fixture
-def store() -> OntologyStore:
-    """Provide a fresh OntologyStore backend for contract verification."""
-    return LocalCosmosStore()
+@pytest.fixture(params=["local", "azure_cosmos_fake"])
+def store(request: pytest.FixtureRequest) -> OntologyStore:
+    """Run every contract test against both LocalCosmosStore and AzureCosmosStore."""
+    if request.param == "local":
+        return LocalCosmosStore()
+    return AzureCosmosStore(FakeCosmosContainer())
 
 
 class TestDatasetLoading:

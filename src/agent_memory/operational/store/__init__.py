@@ -1,5 +1,11 @@
-"""Operational memory store protocols, DTOs, embeddings, and LocalCosmosStore."""
+"""Operational memory store protocols, DTOs, embeddings, and Cosmos backends."""
 
+from agent_memory.operational.store.cosmos_store import (
+    DEFAULT_COSMOS_CONTAINER,
+    DEFAULT_COSMOS_DATABASE,
+    AzureCosmosStore,
+    CosmosContainerProtocol,
+)
 from agent_memory.operational.store.embeddings import (
     DEFAULT_EMBEDDING_DIM,
     DEFAULT_LEXICAL_WEIGHT,
@@ -9,10 +15,7 @@ from agent_memory.operational.store.embeddings import (
     hybrid_similarity_score,
     lexical_overlap_score,
 )
-from agent_memory.operational.store.local_store import (
-    CATALOG_PARTITION_KEY,
-    LocalCosmosStore,
-)
+from agent_memory.operational.store.local_store import LocalCosmosStore
 from agent_memory.operational.store.protocols import (
     DEFAULT_AGENT_ID,
     DEFAULT_RUNBOOK_TOP_K,
@@ -29,11 +32,16 @@ from agent_memory.operational.store.protocols import (
     RunbookSearchResult,
     TraversalDirection,
 )
+from agent_memory.operational.store.validation import CATALOG_PARTITION_KEY
 
 __all__ = [
+    "AzureCosmosStore",
     "CATALOG_PARTITION_KEY",
     "ConcurrencyConflictError",
+    "CosmosContainerProtocol",
     "DEFAULT_AGENT_ID",
+    "DEFAULT_COSMOS_CONTAINER",
+    "DEFAULT_COSMOS_DATABASE",
     "DEFAULT_EMBEDDING_DIM",
     "DEFAULT_LEXICAL_WEIGHT",
     "DEFAULT_RUNBOOK_TOP_K",
