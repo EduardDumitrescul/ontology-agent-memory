@@ -6,8 +6,11 @@ from datetime import datetime
 import pytest
 from helpers import BASE_TIME, make_empty_dataset, make_mini_dataset
 
+from agent_memory.data.generator import DEFAULT_REFERENCE_TIME, generate_dataset
+from agent_memory.data.ground_truth import GroundTruthConfig, compute_ground_truth
 from agent_memory.data.models import SLA, CustomerTier
 from agent_memory.governed.protocol import QueryResult
+from agent_memory.governed.sql_views import GOLD_VIEW_DEFINITIONS
 from agent_memory.governed.sqlite_runner import SqliteGovernedRunner
 
 
@@ -70,6 +73,32 @@ class TestSqliteGovernedRunnerSkeleton:
             pytest.raises(ValueError, match="Duplicate SLA"),
         ):
             runner.load_dataset(make_mini_dataset(slas=dup_slas), BASE_TIME)
+
+    def test_gold_views_handle_empty_dataset_cleanly(self) -> None:
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(make_empty_dataset(), BASE_TIME)
+            for view_name, _ in GOLD_VIEW_DEFINITIONS:
+                assert runner.query(f"SELECT * FROM {view_name}").rows == ()
+
+    def test_sla_status_and_uncovered_views_match_ground_truth(self) -> None:
+        dataset = generate_dataset()
+        gt = compute_ground_truth(
+            dataset, GroundTruthConfig(reference_time=DEFAULT_REFERENCE_TIME)
+        )
+        with SqliteGovernedRunner() as runner:
+            runner.load_dataset(dataset, DEFAULT_REFERENCE_TIME)
+            sla_rows = runner.query(
+                "SELECT incident_id, sla_response_state "
+                "FROM gold_v_incident_sla_status"
+            ).rows
+            uncovered = runner.query(
+                "SELECT service_id FROM gold_v_uncovered_tier0_services"
+            ).rows
+
+        assert {r[0]: r[1] for r in sla_rows} == {
+            k: v.value for k, v in gt.sla_response_states.items()
+        }
+        assert tuple(r[0] for r in uncovered) == gt.uncovered_tier0_service_ids
 
     def test_closes_connection_on_context_exit(self) -> None:
         with SqliteGovernedRunner() as runner:

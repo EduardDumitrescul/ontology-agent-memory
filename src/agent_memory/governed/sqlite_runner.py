@@ -22,6 +22,7 @@ from agent_memory.data.models import (
     serialize_record,
 )
 from agent_memory.governed.protocol import QueryResult
+from agent_memory.governed.sql_views import GOLD_VIEW_DEFINITIONS
 
 _TABLE_SPECS: tuple[tuple[str, type[Any]], ...] = (
     ("customers", Customer),
@@ -75,7 +76,7 @@ class SqliteGovernedRunner:
             self._reset_schema()
             self._load_bronze(dataset)
             self._build_silver(reference_time)
-            # TODO: create certified Gold analytical views.
+            self._build_gold_views()
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> QueryResult:
         """Execute a single read-only SQL query and return an immutable QueryResult."""
@@ -109,6 +110,8 @@ class SqliteGovernedRunner:
         return tuple(row[0] for row in cursor.fetchall())
 
     def _reset_schema(self) -> None:
+        for view_name, _ in GOLD_VIEW_DEFINITIONS:
+            self._conn.execute(f"DROP VIEW IF EXISTS {view_name}")
         for name, _ in _TABLE_SPECS:
             self._conn.execute(f"DROP TABLE IF EXISTS silver_{name}")
             self._conn.execute(f"DROP TABLE IF EXISTS bronze_{name}")
@@ -160,6 +163,10 @@ class SqliteGovernedRunner:
             f"INSERT INTO silver_{name} ({', '.join(cols)}) VALUES ({placeholders})",
             parsed_rows,
         )
+
+    def _build_gold_views(self) -> None:
+        for _, ddl in GOLD_VIEW_DEFINITIONS:
+            self._conn.execute(ddl)
 
 
 def _validate_unique_sla_tiers(dataset: OntologyDataset) -> None:
