@@ -6,6 +6,7 @@
 - [Ontology Schema](docs/ontology-schema.md) — Shared Enterprise IT ontology (`erDiagram`), memory layers with access patterns, and MCP interface contract.
 - [Evaluation Benchmark](docs/evaluation-benchmark.md) — Synthetic dataset spec, 12 benchmark scenarios, and scoring metrics.
 - [Software Architecture](docs/software-architecture.md) — Functional module diagram, `Protocol` boundaries, and SRP package layout.
+- [Databricks Free Edition Setup](databricks/README.md) — Governed track Unity Catalog SQL, Medallion Delta tables, and AI/BI Genie Space instructions.
 
 ## Project Requirements (Cloud Computing · Master 2026–2027)
 
