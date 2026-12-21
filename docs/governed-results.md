@@ -39,7 +39,7 @@ Latencies captured from **SQL → Query History** on `Serverless Starter Warehou
 
 **Key latency takeaway:** Certified Gold views execute in **`203–693 ms`**, recursive multi-hop CTEs take **`1.33–2.04 s`**, and Genie's LLM planning layer adds **`~5–8 s`** per question regardless of query complexity.
 
-> **Scale & warm-cache note:** Absolute SQL execution times stayed under `2.1 s` because the synthetic dataset is tiny (60 incidents, 12 services, 121 actions — fitting in a single cached micro-file) and the `Serverless Starter Warehouse` was already warm. Even at that minimal scale, SQL execution is orders of magnitude slower than typical OLTP point reads (and `~5–8 s` end-to-end with Genie planning), which is already prohibitive for tight, multi-step incident-response loops. Larger datasets and cold starts widen this gap further.
+> **Scale & cold-start note:** Absolute warm SQL execution times stayed under `2.1 s` because the synthetic dataset is tiny (60 incidents, 12 services, 121 actions — fitting in a single cached micro-file) and the `Serverless Starter Warehouse` was already warm. On a live **cold start** (Scenario 11 via Genie after warehouse auto-stop), Query History SQL duration jumped from `229 ms` (warm) to **`9.09 s`** (~40× slower), and end-to-end Genie wall-clock latency reached **`32.93 s`** (returning the exact `gold_v_top_p1_services` result: `svc-ledger` 4 / `BGP route leak causing cross-AZ packet drop`, `svc-analytics` 2 / `Memory leak in worker`, `svc-auth` 2 / `Rate limiter misconfiguration`) — confirming that cold starts plus Genie planning make serverless lakehouse queries unsuitable for tight, real-time incident-response loops.
 
 ---
 
