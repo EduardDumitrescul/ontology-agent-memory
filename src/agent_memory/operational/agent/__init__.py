@@ -1,9 +1,9 @@
 """Support Agent orchestrator (Gemini free tier primary, local Ollama fallback)."""
 
-from agent_memory.operational.agent.clients import (
+from agent_memory.operational.agent.fallback_client import FallbackLLMClient
+from agent_memory.operational.agent.gemini_client import GeminiLLMClient
+from agent_memory.operational.agent.ollama_client import (
     DEFAULT_HTTP_TIMEOUT_S,
-    FallbackLLMClient,
-    GeminiLLMClient,
     JsonPoster,
     OllamaLLMClient,
 )
@@ -22,7 +22,8 @@ from agent_memory.operational.agent.protocols import (
     ToolSpec,
     ToolTrace,
 )
-from agent_memory.operational.agent.runner import MCP_TOOL_SPECS, SupportAgent
+from agent_memory.operational.agent.runner import SupportAgent
+from agent_memory.operational.agent.tool_specs import MCP_TOOL_SPECS
 
 __all__ = [
     "AgentMessage",

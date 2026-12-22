@@ -9,7 +9,8 @@
 
 services:
   cosmos-emulator:
-    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
+    # Pinned vNext preview build for reproducibility; override via COSMOS_EMULATOR_TAG.
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:${COSMOS_EMULATOR_TAG:-vnext-EN20261123}
     container_name: agent-memory-cosmos
     ports:
       - "8081:8081"

@@ -1,17 +1,26 @@
-"""Shared backend-agnostic validation, embedding, and SLA helpers."""
+"""Shared backend-agnostic validation, adjacency, scoring, and SLA helpers."""
 
 from __future__ import annotations
 
 import math
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
+from typing import Any
 
 from agent_memory.data.ground_truth import APPROACHING_SLA_RATIO, SlaResponseState
-from agent_memory.data.models import OntologyDataset
+from agent_memory.data.models import (
+    ActionType,
+    IncidentSeverity,
+    IncidentStatus,
+    OntologyDataset,
+    Runbook,
+)
+from agent_memory.operational.store.embeddings import hybrid_similarity_score
 from agent_memory.operational.store.protocols import (
     EmbeddingProvider,
     OperationMetrics,
+    RunbookMatch,
 )
 
 CATALOG_PARTITION_KEY = "catalog"
@@ -62,6 +71,126 @@ def validate_dataset(dataset: OntologyDataset) -> None:
         require_tz_aware(act.executed_at, f"action {act.action_id} executed_at")
 
 
+def index_service_relations(
+    dataset: OntologyDataset,
+) -> tuple[
+    dict[str, tuple[str, ...]],
+    dict[str, tuple[str, ...]],
+    dict[str, tuple[str, ...]],
+]:
+    """Index sorted `(depends_on, depended_on_by, subscribed_customers)` per svc."""
+    depends_on: dict[str, set[str]] = {}
+    depended_on_by: dict[str, set[str]] = {}
+    for dep in dataset.service_dependencies:
+        depends_on.setdefault(dep.service_id, set()).add(dep.depends_on_service_id)
+        depended_on_by.setdefault(dep.depends_on_service_id, set()).add(
+            dep.service_id
+        )
+
+    subs_by_service: dict[str, set[str]] = {}
+    for sub in dataset.subscriptions:
+        subs_by_service.setdefault(sub.service_id, set()).add(sub.customer_id)
+
+    return (
+        {k: tuple(sorted(v)) for k, v in depends_on.items()},
+        {k: tuple(sorted(v)) for k, v in depended_on_by.items()},
+        {k: tuple(sorted(v)) for k, v in subs_by_service.items()},
+    )
+
+
+def rank_runbooks(
+    symptom_query: str,
+    query_vector: Sequence[float],
+    candidates: Iterable[tuple[Runbook, str, Sequence[float]]],
+    *,
+    top_k: int,
+) -> tuple[RunbookMatch, ...]:
+    """Score `(runbook, search_text, embedding)` candidates and return top `top_k`."""
+    scored: list[RunbookMatch] = []
+    for runbook, search_text, embedding in candidates:
+        combined, vec_score, lex_score = hybrid_similarity_score(
+            symptom_query, search_text, query_vector, embedding
+        )
+        scored.append(
+            RunbookMatch(
+                runbook=runbook,
+                score=combined,
+                vector_score=vec_score,
+                lexical_score=lex_score,
+            )
+        )
+    scored.sort(key=lambda m: (-m.score, m.runbook.runbook_id))
+    return tuple(scored[:top_k])
+
+
+def validate_log_action_inputs(
+    incident_id: str,
+    action_type: ActionType,
+    summary: str,
+    outcome: str,
+    agent_id: str,
+    executed_at: datetime | None,
+) -> None:
+    """Validate all arguments to `OntologyStore.log_agent_action` upfront."""
+    require_non_empty(incident_id, "incident_id")
+    require_non_empty(summary, "summary")
+    require_non_empty(outcome, "outcome")
+    require_non_empty(agent_id, "agent_id")
+    if not isinstance(action_type, ActionType):
+        raise ValueError("action_type must be an ActionType")
+    if executed_at is not None:
+        require_tz_aware(executed_at, "executed_at")
+
+
+def validate_status_update_inputs(
+    incident_id: str,
+    new_status: IncidentStatus,
+    etag: str,
+    resolved_at: datetime | None,
+) -> None:
+    """Validate all arguments to `OntologyStore.update_incident_status` upfront."""
+    require_non_empty(incident_id, "incident_id")
+    require_non_empty(etag, "etag")
+    if not isinstance(new_status, IncidentStatus):
+        raise ValueError("new_status must be an IncidentStatus")
+    if resolved_at is not None:
+        require_tz_aware(resolved_at, "resolved_at")
+        if new_status is not IncidentStatus.RESOLVED:
+            raise ValueError("resolved_at is only valid when new_status is RESOLVED")
+    elif new_status is IncidentStatus.RESOLVED:
+        raise ValueError("RESOLVED status requires a timezone-aware resolved_at")
+
+
+def validate_incident_query_filters(
+    *,
+    service_id: str | None,
+    severity: IncidentSeverity | None,
+    status: IncidentStatus | None,
+    root_cause: str | None,
+) -> None:
+    """Validate filter parameters for `OntologyStore.query_incidents`."""
+    if service_id is not None:
+        require_non_empty(service_id, "service_id")
+    if root_cause is not None:
+        require_non_empty(root_cause, "root_cause")
+    if severity is not None and not isinstance(severity, IncidentSeverity):
+        raise ValueError("severity must be an IncidentSeverity")
+    if status is not None and not isinstance(status, IncidentStatus):
+        raise ValueError("status must be an IncidentStatus")
+
+
+def validate_action_query_filters(
+    *,
+    incident_id: str | None,
+    action_type: ActionType | None,
+) -> None:
+    """Validate filter parameters for `OntologyStore.query_agent_actions`."""
+    if incident_id is not None:
+        require_non_empty(incident_id, "incident_id")
+    if action_type is not None and not isinstance(action_type, ActionType):
+        raise ValueError("action_type must be an ActionType")
+
+
 def classify_sla_response(elapsed_min: float, target_min: int) -> SlaResponseState:
     """Classify active incident response time against SLA target thresholds."""
     if elapsed_min > target_min:
@@ -97,7 +226,7 @@ def make_metrics(
     )
 
 
-def require_non_empty(value: str, field_name: str) -> None:
+def require_non_empty(value: Any, field_name: str) -> None:
     """Raise ValueError if `value` is not a non-empty string."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
@@ -113,10 +242,17 @@ def require_tz_aware(value: datetime, field_name: str) -> None:
         raise ValueError(f"{field_name} must be timezone-aware")
 
 
-def require_positive_int(value: int, field_name: str) -> None:
+def require_positive_int(value: Any, field_name: str) -> None:
     """Raise ValueError if `value` is not a positive non-bool integer."""
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{field_name} must be a positive integer")
+
+
+def require_direction(value: Any) -> None:
+    """Raise ValueError if `value` is not a valid traversal direction."""
+    if not isinstance(value, str) or value not in VALID_TRAVERSAL_DIRECTIONS:
+        allowed = ", ".join(sorted(VALID_TRAVERSAL_DIRECTIONS))
+        raise ValueError(f"direction must be one of: {allowed}")
 
 
 def _unique_ids(ids: Iterable[str], label: str) -> set[str]:

@@ -21,7 +21,10 @@ from agent_memory.data.models import (
     ServiceCriticality,
     serialize_record,
 )
-from agent_memory.operational.store.validation import CATALOG_PARTITION_KEY
+from agent_memory.operational.store.validation import (
+    CATALOG_PARTITION_KEY,
+    index_service_relations,
+)
 
 META_REF_TIME_ID = "Meta:reference_time"
 
@@ -59,16 +62,7 @@ def build_dataset_documents(
             }
         )
 
-    depends_on: dict[str, set[str]] = {}
-    depended_on_by: dict[str, set[str]] = {}
-    for dep in dataset.service_dependencies:
-        depends_on.setdefault(dep.service_id, set()).add(dep.depends_on_service_id)
-        depended_on_by.setdefault(dep.depends_on_service_id, set()).add(
-            dep.service_id
-        )
-    subs: dict[str, set[str]] = {}
-    for sub in dataset.subscriptions:
-        subs.setdefault(sub.service_id, set()).add(sub.customer_id)
+    depends_on, depended_on_by, subs = index_service_relations(dataset)
 
     for svc in dataset.services:
         docs.append(
@@ -77,9 +71,9 @@ def build_dataset_documents(
                 "pk": svc.service_id,
                 "entity_type": "Service",
                 **serialize_record(svc),
-                "depends_on": sorted(depends_on.get(svc.service_id, ())),
-                "depended_on_by": sorted(depended_on_by.get(svc.service_id, ())),
-                "subscribed_customer_ids": sorted(subs.get(svc.service_id, ())),
+                "depends_on": list(depends_on.get(svc.service_id, ())),
+                "depended_on_by": list(depended_on_by.get(svc.service_id, ())),
+                "subscribed_customer_ids": list(subs.get(svc.service_id, ())),
             }
         )
     for rb in dataset.runbooks:

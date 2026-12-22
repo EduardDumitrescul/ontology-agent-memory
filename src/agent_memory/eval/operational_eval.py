@@ -336,6 +336,7 @@ def _check_s6(
                 for inc in res["linked_incidents"]
                 if inc["status"] == IncidentStatus.RESOLVED.value
                 and inc["runbook_id"] is not None
+                and inc["service_id"] != cfg.failing_service_id
             }
         )
     )

@@ -11,9 +11,9 @@
 | Stack | Cat A (S1–S4) | Cat B (S5–S8) | Cat C (S9–S12) | Total | Typical Store Latency |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Operational** (`LocalCosmosStore` + MCP) | **4 / 4 PASS** | **4 / 4 PASS** | 4 UNSUPPORTED | **8 / 12 PASS** | `0.07–0.80 ms` (in-mem) |
-| **Operational** (`AzureCosmosStore` adapter) | **4 / 4 PASS** | **4 / 4 PASS** | 4 UNSUPPORTED | **8 / 12 PASS** | Point reads `~5–8 RU` |
+| **Operational** (`AzureCosmosStore` adapter, offline fake) | **4 / 4 PASS** *(offline fake)* | **4 / 4 PASS** *(offline fake)* | 4 UNSUPPORTED | **8 / 12 PASS** *(offline fake)* | Point reads `~5–8 RU (est.)` |
 | **Governed** (Databricks + Genie, [governed-results.md](./governed-results.md)) | 2 / 4 PASS *(S3, S4 UNSUP)* | **4 / 4 PASS** | **4 / 4 PASS** | **10 / 12 PASS** | `203 ms – 2.04 s` SQL + `~5–8 s` Genie |
-| **Hybrid Pattern** (Cosmos + MCP → CDC → Databricks) | **4 / 4 PASS** | **4 / 4 PASS** | **4 / 4 PASS** | **12 / 12 PASS** | Hot loop in ms · BI in s |
+| **Hybrid Pattern** *(projected union; CDC not implemented)* | Projected 4 / 4 | Projected 4 / 4 | Projected 4 / 4 | **Projected 12 / 12** | Hot loop in ms · BI in s |
 
 Both Operational backends (`LocalCosmosStore` and `AzureCosmosStore`) pass the exact same **84-test contract suite** and **12-scenario evaluator** (`evaluate_operational`) 1:1.
 
@@ -47,7 +47,7 @@ Both Operational backends (`LocalCosmosStore` and `AzureCosmosStore`) pass the e
 - **Native Optimistic Concurrency (`_etag` → HTTP `412`):**
   - `AzureCosmosStore.update_incident_status` enforces `MatchConditions.IfNotModified` on `replace_item`, catching HTTP `412` without an extra RU read.
   - `OntologyMcpTools` returns a structured conflict payload (`{"status": "conflict", "http_status": 412, "hint": ...}`) so `SupportAgent` re-reads fresh context and retries safely instead of silently overwriting concurrent agent work.
-- **Resilient \$0 LLM Stack (`Gemini` → `Ollama` Fallback):**
+- **Resilient $0 LLM Stack (`Gemini` → `Ollama` Fallback):**
   - `SupportAgent` injects `ontology://schema` into the system prompt, executes bounded MCP tool-calling loops, and pairs `GeminiLLMClient` (`gemini-2.5-flash`) with `OllamaLLMClient` (`gemma4:e4b`) via `FallbackLLMClient`.
 
 ---

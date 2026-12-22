@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import sys
 import types
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import pytest
 from helpers import BASE_TIME, make_mini_dataset
 from operational.store.fake_cosmos import (
+    FAKE_MATCH_CONDITION,
     CaseInsensitiveMapping,
     FakeCosmosContainer,
     FakeCosmosHttpError,
@@ -23,6 +25,16 @@ from agent_memory.operational.store import (
     ConcurrencyConflictError,
     EntityNotFoundError,
 )
+
+
+def _make_store(
+    container: FakeCosmosContainer | None = None, **kwargs: Any
+) -> AzureCosmosStore:
+    return AzureCosmosStore(
+        container if container is not None else FakeCosmosContainer(),
+        match_condition=FAKE_MATCH_CONDITION,
+        **kwargs,
+    )
 
 
 class _BadEmbedder:
@@ -74,18 +86,63 @@ class _MalformedHeaderContainer(FakeCosmosContainer):
         return headers
 
 
+class _FailMidUpsertContainer(FakeCosmosContainer):
+    """Fake container that fails on the Nth upsert after `arm()` is called."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._fail_after: int | None = None
+        self._count = 0
+
+    def arm_failure_after(self, upserts: int) -> None:
+        self._fail_after = upserts
+        self._count = 0
+
+    def upsert_item(self, body: dict[str, Any]) -> dict[str, Any]:
+        if self._fail_after is not None:
+            self._count += 1
+            if self._count > self._fail_after:
+                raise FakeCosmosHttpError(503, "Simulated mid-reload outage")
+        return super().upsert_item(body)
+
+
+class _NoHookQueryContainer(FakeCosmosContainer):
+    """Fake container whose query_items ignores `response_hook`."""
+
+    def query_items(
+        self,
+        query: str,
+        parameters: list[dict[str, Any]] | None = None,
+        partition_key: str | None = None,
+        enable_cross_partition_query: bool | None = None,
+        response_hook: Callable[[Mapping[str, Any], Any], None] | None = None,
+    ) -> Iterable[dict[str, Any]]:
+        _ = response_hook
+        prev_headers = self.client_connection.last_response_headers
+        items = list(
+            super().query_items(
+                query,
+                parameters=parameters,
+                partition_key=partition_key,
+                enable_cross_partition_query=enable_cross_partition_query,
+                response_hook=None,
+            )
+        )
+        # Keep stale previous headers untouched to verify no stale RU leakage.
+        self.client_connection.last_response_headers = prev_headers
+        return items
+
+
 class TestAzureCosmosStore:
-    @pytest.mark.parametrize("bad_dims", [0, -4, True, False])
+    @pytest.mark.parametrize("bad_dims", [0, -4, True, False, 1.5])
     def test_init_rejects_invalid_embedder_dimensions(self, bad_dims: Any) -> None:
         with pytest.raises(ValueError, match="embedder.dimensions"):
-            AzureCosmosStore(
-                FakeCosmosContainer(), embedder=_BadEmbedder(dims=bad_dims)
-            )
+            _make_store(embedder=_BadEmbedder(dims=bad_dims))
 
     def test_failed_reload_preserves_existing_container_documents(self) -> None:
         container = FakeCosmosContainer()
         embedder = _BadEmbedder(mode="valid")
-        store = AzureCosmosStore(container, embedder=embedder)
+        store = _make_store(container, embedder=embedder)
         store.load_dataset(make_mini_dataset(), BASE_TIME)
         prior_etag = store.get_incident_context("inc-breach").etag
 
@@ -95,6 +152,37 @@ class TestAzureCosmosStore:
 
         assert store.get_incident_context("inc-breach").etag == prior_etag
 
+    def test_mid_upsert_failure_does_not_delete_previously_loaded_documents(
+        self,
+    ) -> None:
+        container = _FailMidUpsertContainer()
+        store = _make_store(container)
+        store.load_dataset(make_mini_dataset(), BASE_TIME)
+
+        # Fail mid-way through upserting a reload: stale deletions must not run.
+        container.arm_failure_after(2)
+        with pytest.raises(FakeCosmosHttpError, match="mid-reload outage"):
+            store.load_dataset(make_mini_dataset(), BASE_TIME)
+
+        assert len(store.list_services()[0]) == 4
+        assert store.get_incident_context("inc-breach").service.service_id == "svc-core"
+
+    def test_query_without_response_hook_returns_zero_ru_instead_of_stale_header(
+        self,
+    ) -> None:
+        container = _NoHookQueryContainer()
+        store = _make_store(container)
+        store.load_dataset(make_mini_dataset(), BASE_TIME)
+        # Seed a large stale RU value in last_response_headers from a prior call.
+        container.client_connection.last_response_headers = CaseInsensitiveMapping(
+            {"X-MS-Request-Charge": "999.99"}
+        )
+
+        services, metrics = store.list_services()
+
+        assert len(services) == 4
+        assert metrics.ru_charge == 0.0
+
     @pytest.mark.parametrize(
         ("failure_mode", "match"),
         [("wrong_dims", "dims"), ("nan", "non-finite")],
@@ -103,7 +191,7 @@ class TestAzureCosmosStore:
         self, failure_mode: str, match: str
     ) -> None:
         embedder = _BadEmbedder(mode="valid")
-        store = AzureCosmosStore(FakeCosmosContainer(), embedder=embedder)
+        store = _make_store(embedder=embedder)
         store.load_dataset(make_mini_dataset(), BASE_TIME)
 
         embedder.mode = failure_mode
@@ -114,10 +202,10 @@ class TestAzureCosmosStore:
         self,
     ) -> None:
         container = FakeCosmosContainer()
-        writer = AzureCosmosStore(container)
+        writer = _make_store(container)
         writer.load_dataset(make_mini_dataset(), BASE_TIME)
 
-        reader = AzureCosmosStore(container)
+        reader = _make_store(container)
         ctx = reader.get_incident_context("inc-breach")
 
         assert ctx.elapsed_min == pytest.approx(12.0)
@@ -128,23 +216,22 @@ class TestAzureCosmosStore:
         self,
     ) -> None:
         container = FakeCosmosContainer()
-        writer = AzureCosmosStore(container)
+        writer = _make_store(container)
         writer.load_dataset(make_mini_dataset(), BASE_TIME)
         container.delete_item("Meta:reference_time", "catalog")
 
-        reader = AzureCosmosStore(container)
+        reader = _make_store(container)
         with pytest.raises(RuntimeError, match="reference_time"):
             reader.get_incident_context("inc-breach")
 
     def test_accumulates_case_insensitive_mapping_ru_headers(self) -> None:
         container = FakeCosmosContainer()
-        store = AzureCosmosStore(container)
+        store = _make_store(container)
         store.load_dataset(make_mini_dataset(), BASE_TIME)
 
         ctx = store.get_incident_context("inc-breach")
         active, active_metrics = store.list_active_incidents()
 
-        # Incident (1) + Service (1) + SLA (1) + 1 Customer (1) + Actions query (2.5)
         assert not isinstance(
             container.client_connection.last_response_headers, dict
         )
@@ -155,10 +242,8 @@ class TestAzureCosmosStore:
     def test_sums_ru_charges_across_multiple_query_pages_via_response_hook(
         self,
     ) -> None:
-        paged_container = FakeCosmosContainer(page_size=2)
-        unpaged_container = FakeCosmosContainer(page_size=None)
-        paged_store = AzureCosmosStore(paged_container)
-        unpaged_store = AzureCosmosStore(unpaged_container)
+        paged_store = _make_store(FakeCosmosContainer(page_size=2))
+        unpaged_store = _make_store(FakeCosmosContainer(page_size=None))
         paged_store.load_dataset(make_mini_dataset(), BASE_TIME)
         unpaged_store.load_dataset(make_mini_dataset(), BASE_TIME)
 
@@ -166,13 +251,12 @@ class TestAzureCosmosStore:
         unpaged_incidents, unpaged_metrics = unpaged_store.query_incidents()
 
         assert paged_incidents == unpaged_incidents
-        # 7 incidents with page_size=2 -> 4 pages, so RU charge is 4x single page.
         assert paged_metrics.ru_charge == pytest.approx(
             round(4 * unpaged_metrics.ru_charge, 2)
         )
 
     def test_malformed_ru_header_defaults_safely_to_zero(self) -> None:
-        store = AzureCosmosStore(_MalformedHeaderContainer())
+        store = _make_store(_MalformedHeaderContainer())
         store.load_dataset(make_mini_dataset(), BASE_TIME)
 
         ctx = store.get_incident_context("inc-breach")
@@ -183,8 +267,8 @@ class TestAzureCosmosStore:
         self,
     ) -> None:
         container = FakeCosmosContainer()
-        store_a = AzureCosmosStore(container)
-        store_b = AzureCosmosStore(container)
+        store_a = _make_store(container)
+        store_b = _make_store(container)
         store_a.load_dataset(make_mini_dataset(), BASE_TIME)
 
         act_a, _ = store_a.log_agent_action(
@@ -197,8 +281,7 @@ class TestAzureCosmosStore:
         assert act_a.action_id != act_b.action_id
 
     def test_412_conflict_sets_actual_etag_none_without_extra_read(self) -> None:
-        container = FakeCosmosContainer()
-        store = AzureCosmosStore(container)
+        store = _make_store()
         store.load_dataset(make_mini_dataset(), BASE_TIME)
         etag = store.get_incident_context("inc-breach").etag
         store.update_incident_status("inc-breach", IncidentStatus.MITIGATED, etag)
@@ -211,8 +294,20 @@ class TestAzureCosmosStore:
         assert exc_info.value.status_code == 412
         assert exc_info.value.actual_etag is None
 
+    def test_update_without_match_condition_or_azure_core_raises_clear_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "azure", None)
+        monkeypatch.setitem(sys.modules, "azure.core", None)
+        store = AzureCosmosStore(FakeCosmosContainer())
+        store.load_dataset(make_mini_dataset(), BASE_TIME)
+        etag = store.get_incident_context("inc-breach").etag
+
+        with pytest.raises(RuntimeError, match="azure-core"):
+            store.update_incident_status("inc-breach", IncidentStatus.MITIGATED, etag)
+
     def test_replace_item_concurrent_delete_404_maps_to_entity_not_found(self) -> None:
-        store = AzureCosmosStore(_ReplaceRaceContainer(error_status=404))
+        store = _make_store(_ReplaceRaceContainer(error_status=404))
         store.load_dataset(make_mini_dataset(), BASE_TIME)
         etag = store.get_incident_context("inc-breach").etag
 
@@ -220,7 +315,7 @@ class TestAzureCosmosStore:
             store.update_incident_status("inc-breach", IncidentStatus.MITIGATED, etag)
 
     def test_replace_item_unexpected_http_500_propagates(self) -> None:
-        store = AzureCosmosStore(_ReplaceRaceContainer(error_status=500))
+        store = _make_store(_ReplaceRaceContainer(error_status=500))
         store.load_dataset(make_mini_dataset(), BASE_TIME)
         etag = store.get_incident_context("inc-breach").etag
 
@@ -283,6 +378,7 @@ class TestAzureCosmosStore:
         fake_core.MatchConditions = types.SimpleNamespace(  # type: ignore[attr-defined]
             IfNotModified=sentinel_match
         )
+
         def _make_partition_key(*, path: str) -> dict[str, str]:
             return {"path": path}
 
@@ -321,7 +417,7 @@ class TestAzureCosmosStore:
         dataset = generate_dataset()
         cfg = GroundTruthConfig(reference_time=DEFAULT_REFERENCE_TIME)
         gt = compute_ground_truth(dataset, cfg)
-        store = AzureCosmosStore(FakeCosmosContainer())
+        store = _make_store()
         store.load_dataset(dataset, DEFAULT_REFERENCE_TIME)
 
         results = evaluate_operational(store, gt, cfg)

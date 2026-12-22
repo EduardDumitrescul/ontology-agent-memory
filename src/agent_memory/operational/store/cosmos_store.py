@@ -33,10 +33,7 @@ from agent_memory.operational.store.cosmos_documents import (
     serialize_action_doc,
     serialize_incident_doc,
 )
-from agent_memory.operational.store.embeddings import (
-    DeterministicHashEmbedder,
-    hybrid_similarity_score,
-)
+from agent_memory.operational.store.embeddings import DeterministicHashEmbedder
 from agent_memory.operational.store.protocols import (
     DEFAULT_AGENT_ID,
     DEFAULT_RUNBOOK_TOP_K,
@@ -48,20 +45,24 @@ from agent_memory.operational.store.protocols import (
     IncidentContext,
     IncidentRecord,
     OperationMetrics,
-    RunbookMatch,
     RunbookSearchResult,
     TraversalDirection,
 )
 from agent_memory.operational.store.validation import (
     CATALOG_PARTITION_KEY,
-    VALID_TRAVERSAL_DIRECTIONS,
     classify_sla_response,
     embed_checked,
     make_metrics,
+    rank_runbooks,
+    require_direction,
     require_non_empty,
     require_positive_int,
     require_tz_aware,
+    validate_action_query_filters,
     validate_dataset,
+    validate_incident_query_filters,
+    validate_log_action_inputs,
+    validate_status_update_inputs,
 )
 
 DEFAULT_COSMOS_DATABASE = "agent_memory"
@@ -70,7 +71,6 @@ DEFAULT_COSMOS_CONTAINER = "ontology"
 _REQUEST_CHARGE_HEADER = "x-ms-request-charge"
 _HTTP_NOT_FOUND = 404
 _HTTP_PRECONDITION_FAILED = 412
-_FALLBACK_MATCH_CONDITION = object()
 
 ResponseHook = Callable[[Mapping[str, Any], Any], None]
 
@@ -135,11 +135,7 @@ class AzureCosmosStore:
         )
         require_positive_int(self._embedder.dimensions, "embedder.dimensions")
         self._embedding_dim = self._embedder.dimensions
-        self._match_condition = (
-            match_condition
-            if match_condition is not None
-            else _default_match_condition()
-        )
+        self._match_condition = match_condition
         self._reference_time: datetime | None = None
 
     @classmethod
@@ -178,7 +174,7 @@ class AzureCosmosStore:
     def load_dataset(
         self, dataset: OntologyDataset, reference_time: datetime
     ) -> None:
-        """Validate, serialize, and load an OntologyDataset into Cosmos DB."""
+        """Validate, upsert new docs, and prune stale `(id, pk)` pairs."""
         require_tz_aware(reference_time, "reference_time")
         validate_dataset(dataset)
         documents = build_dataset_documents(
@@ -187,15 +183,21 @@ class AzureCosmosStore:
             lambda text: embed_checked(self._embedder, self._embedding_dim, text),
         )
 
-        existing = list(
-            self._container.query_items(
+        existing = [
+            (doc["id"], doc["pk"])
+            for doc in self._container.query_items(
                 "SELECT c.id, c.pk FROM c", enable_cross_partition_query=True
             )
-        )
-        for doc in existing:
-            self._container.delete_item(item=doc["id"], partition_key=doc["pk"])
+        ]
+        # Upsert all replacement docs before pruning stale keys so mid-reload
+        # failures never leave the container wiped empty.
         for doc in documents:
             self._container.upsert_item(doc)
+
+        new_keys = {(doc["id"], doc["pk"]) for doc in documents}
+        for doc_id, pk in existing:
+            if (doc_id, pk) not in new_keys:
+                self._container.delete_item(item=doc_id, partition_key=pk)
 
         self._reference_time = reference_time
 
@@ -281,8 +283,7 @@ class AzureCosmosStore:
         start = time.perf_counter()
         require_non_empty(service_id, "service_id")
         require_positive_int(depth, "depth")
-        if direction not in VALID_TRAVERSAL_DIRECTIONS:
-            raise ValueError(f"Invalid direction: {direction}")
+        require_direction(direction)
 
         service_cache: dict[str, dict[str, Any]] = {}
         root_doc, total_ru = self._read_service_cached(service_id, service_cache)
@@ -356,24 +357,14 @@ class AzureCosmosStore:
             parameters=[{"name": "@etype", "value": "Runbook"}],
             partition_key=service_id,
         )
-        scored: list[RunbookMatch] = []
-        for doc in docs:
-            combined, vec_score, lex_score = hybrid_similarity_score(
-                symptom_query, doc["search_text"], query_vec, doc["embedding"]
-            )
-            scored.append(
-                RunbookMatch(
-                    runbook=parse_runbook(doc),
-                    score=combined,
-                    vector_score=vec_score,
-                    lexical_score=lex_score,
-                )
-            )
-        scored.sort(key=lambda m: (-m.score, m.runbook.runbook_id))
+        candidates = (
+            (parse_runbook(doc), doc["search_text"], doc["embedding"]) for doc in docs
+        )
+        matches = rank_runbooks(symptom_query, query_vec, candidates, top_k=top_k)
         return RunbookSearchResult(
             service_id=service_id,
             query=symptom_query,
-            matches=tuple(scored[:top_k]),
+            matches=matches,
             metrics=make_metrics(start, svc_ru + query_ru, cross_partition=False),
         )
 
@@ -389,14 +380,9 @@ class AzureCosmosStore:
     ) -> tuple[AgentAction, OperationMetrics]:
         """Append an immutable AgentAction document to `incident_id`'s partition."""
         start = time.perf_counter()
-        require_non_empty(incident_id, "incident_id")
-        require_non_empty(summary, "summary")
-        require_non_empty(outcome, "outcome")
-        require_non_empty(agent_id, "agent_id")
-        if not isinstance(action_type, ActionType):
-            raise ValueError("action_type must be an ActionType")
-        if executed_at is not None:
-            require_tz_aware(executed_at, "executed_at")
+        validate_log_action_inputs(
+            incident_id, action_type, summary, outcome, agent_id, executed_at
+        )
 
         _, read_ru = self._read_item(
             f"Incident:{incident_id}", incident_id, "Incident", incident_id
@@ -432,18 +418,7 @@ class AzureCosmosStore:
     ) -> tuple[IncidentRecord, OperationMetrics]:
         """Conditionally replace an Incident with `If-Match: etag` (HTTP 412)."""
         start = time.perf_counter()
-        require_non_empty(incident_id, "incident_id")
-        require_non_empty(etag, "etag")
-        if not isinstance(new_status, IncidentStatus):
-            raise ValueError("new_status must be an IncidentStatus")
-        if resolved_at is not None:
-            require_tz_aware(resolved_at, "resolved_at")
-            if new_status is not IncidentStatus.RESOLVED:
-                raise ValueError(
-                    "resolved_at is only valid when new_status is RESOLVED"
-                )
-        elif new_status is IncidentStatus.RESOLVED:
-            raise ValueError("RESOLVED status requires a timezone-aware resolved_at")
+        validate_status_update_inputs(incident_id, new_status, etag, resolved_at)
 
         current_doc, read_ru = self._read_item(
             f"Incident:{incident_id}", incident_id, "Incident", incident_id
@@ -451,12 +426,13 @@ class AzureCosmosStore:
         existing = parse_incident(current_doc)
         updated = replace(existing, status=new_status, resolved_at=resolved_at)
         body = serialize_incident_doc(updated)
+        match_condition = self._resolve_match_condition()
         try:
             replaced = self._container.replace_item(
                 item=body["id"],
                 body=body,
                 etag=etag,
-                match_condition=self._match_condition,
+                match_condition=match_condition,
             )
         except Exception as exc:
             if _is_http_status(exc, _HTTP_PRECONDITION_FAILED):
@@ -481,24 +457,25 @@ class AzureCosmosStore:
     ) -> tuple[tuple[Incident, ...], OperationMetrics]:
         """Run a filtered cross-partition incident scan ordered by `incident_id`."""
         start = time.perf_counter()
+        validate_incident_query_filters(
+            service_id=service_id,
+            severity=severity,
+            status=status,
+            root_cause=root_cause,
+        )
+
         clauses = ["c.entity_type = @etype"]
         params: list[dict[str, Any]] = [{"name": "@etype", "value": "Incident"}]
         if service_id is not None:
-            require_non_empty(service_id, "service_id")
             clauses.append("c.service_id = @service_id")
             params.append({"name": "@service_id", "value": service_id})
         if severity is not None:
-            if not isinstance(severity, IncidentSeverity):
-                raise ValueError("severity must be an IncidentSeverity")
             clauses.append("c.severity = @severity")
             params.append({"name": "@severity", "value": severity.value})
         if status is not None:
-            if not isinstance(status, IncidentStatus):
-                raise ValueError("status must be an IncidentStatus")
             clauses.append("c.status = @status")
             params.append({"name": "@status", "value": status.value})
         if root_cause is not None:
-            require_non_empty(root_cause, "root_cause")
             clauses.append("c.root_cause = @root_cause")
             params.append({"name": "@root_cause", "value": root_cause})
 
@@ -520,8 +497,9 @@ class AzureCosmosStore:
     ) -> tuple[tuple[AgentAction, ...], OperationMetrics]:
         """Run a filtered action scan (single-partition when incident_id is set)."""
         start = time.perf_counter()
-        if action_type is not None and not isinstance(action_type, ActionType):
-            raise ValueError("action_type must be an ActionType")
+        validate_action_query_filters(
+            incident_id=incident_id, action_type=action_type
+        )
 
         clauses = ["c.entity_type = @etype"]
         params: list[dict[str, Any]] = [{"name": "@etype", "value": "AgentAction"}]
@@ -530,8 +508,6 @@ class AzureCosmosStore:
             params.append({"name": "@action_type", "value": action_type.value})
 
         cross_partition = incident_id is None
-        if incident_id is not None:
-            require_non_empty(incident_id, "incident_id")
         docs, ru = self._query_items(
             f"SELECT * FROM c WHERE {' AND '.join(clauses)}",
             parameters=params,
@@ -576,7 +552,8 @@ class AzureCosmosStore:
         partition_key: str | None = None,
         cross_partition: bool = False,
     ) -> tuple[list[dict[str, Any]], float]:
-        # Sum x-ms-request-charge across all HTTP pages via response_hook.
+        # Sum per-page RU charges via response_hook; return 0.0 if not invoked
+        # so stale headers from a prior operation are never misattributed.
         hook_charges: list[float] = []
 
         def _capture_ru(headers: Mapping[str, Any], _body: Any) -> None:
@@ -600,8 +577,7 @@ class AzureCosmosStore:
                     response_hook=_capture_ru,
                 )
             )
-        ru = sum(hook_charges) if hook_charges else self._last_ru()
-        return items, ru
+        return items, sum(hook_charges, 0.0)
 
     def _read_service_cached(
         self, service_id: str, cache: dict[str, dict[str, Any]]
@@ -687,6 +663,19 @@ class AzureCosmosStore:
         self._reference_time = parsed
         return parsed, ru
 
+    def _resolve_match_condition(self) -> Any:
+        if self._match_condition is not None:
+            return self._match_condition
+        try:
+            from azure.core import MatchConditions  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "azure-core is required for conditional _etag updates when "
+                "match_condition is not injected; install `azure-cosmos>=4.9`."
+            ) from exc
+        self._match_condition = MatchConditions.IfNotModified
+        return self._match_condition
+
     def _last_ru(self) -> float:
         conn = getattr(self._container, "client_connection", None)
         headers = getattr(conn, "last_response_headers", None)
@@ -709,14 +698,6 @@ def _extract_ru_charge(headers: Mapping[str, Any]) -> float:
     return charge if math.isfinite(charge) and charge >= 0.0 else 0.0
 
 
-def _default_match_condition() -> Any:
-    try:
-        from azure.core import MatchConditions  # type: ignore[import-not-found]
-    except ImportError:
-        return _FALLBACK_MATCH_CONDITION
-    return MatchConditions.IfNotModified
-
-
 def _load_azure_cosmos_sdk() -> tuple[Any, Any, Any]:
     try:
         from azure.core import MatchConditions  # type: ignore[import-not-found]
@@ -727,7 +708,7 @@ def _load_azure_cosmos_sdk() -> tuple[Any, Any, Any]:
     except ImportError as exc:
         raise RuntimeError(
             "azure-cosmos is required for live Cosmos DB connections; "
-            "install it with `pip install azure-cosmos`."
+            'install it with `pip install "azure-cosmos>=4.9"`.'
         ) from exc
     return CosmosClient, PartitionKey, MatchConditions.IfNotModified
 

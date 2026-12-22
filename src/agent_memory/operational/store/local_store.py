@@ -21,10 +21,7 @@ from agent_memory.data.models import (
     Runbook,
     Service,
 )
-from agent_memory.operational.store.embeddings import (
-    DeterministicHashEmbedder,
-    hybrid_similarity_score,
-)
+from agent_memory.operational.store.embeddings import DeterministicHashEmbedder
 from agent_memory.operational.store.protocols import (
     DEFAULT_AGENT_ID,
     DEFAULT_RUNBOOK_TOP_K,
@@ -36,20 +33,25 @@ from agent_memory.operational.store.protocols import (
     IncidentContext,
     IncidentRecord,
     OperationMetrics,
-    RunbookMatch,
     RunbookSearchResult,
     TraversalDirection,
 )
 from agent_memory.operational.store.validation import (
     CATALOG_PARTITION_KEY,
-    VALID_TRAVERSAL_DIRECTIONS,
     classify_sla_response,
     embed_checked,
+    index_service_relations,
     make_metrics,
+    rank_runbooks,
+    require_direction,
     require_non_empty,
     require_positive_int,
     require_tz_aware,
+    validate_action_query_filters,
     validate_dataset,
+    validate_incident_query_filters,
+    validate_log_action_inputs,
+    validate_status_update_inputs,
 )
 
 _POINT_READ_RU = 1.0
@@ -206,8 +208,7 @@ class LocalCosmosStore:
         start = time.perf_counter()
         require_non_empty(service_id, "service_id")
         require_positive_int(depth, "depth")
-        if direction not in VALID_TRAVERSAL_DIRECTIONS:
-            raise ValueError(f"Invalid direction: {direction}")
+        require_direction(direction)
 
         root_doc = self._get_service_doc(service_id)
         upstream = (
@@ -261,31 +262,19 @@ class LocalCosmosStore:
 
         query_vec = embed_checked(self._embedder, self._embedding_dim, symptom_query)
         partition = self._partitions.get(service_id, {})
-        scored: list[RunbookMatch] = []
-        for item in partition.values():
-            if not isinstance(item.payload, _RunbookDoc):
-                continue
-            rb_doc = item.payload
-            combined, vec_score, lex_score = hybrid_similarity_score(
-                symptom_query, rb_doc.search_text, query_vec, rb_doc.embedding
-            )
-            scored.append(
-                RunbookMatch(
-                    runbook=rb_doc.runbook,
-                    score=combined,
-                    vector_score=vec_score,
-                    lexical_score=lex_score,
-                )
-            )
-
-        scored.sort(key=lambda m: (-m.score, m.runbook.runbook_id))
+        candidates = (
+            (item.payload.runbook, item.payload.search_text, item.payload.embedding)
+            for item in partition.values()
+            if isinstance(item.payload, _RunbookDoc)
+        )
+        matches = rank_runbooks(symptom_query, query_vec, candidates, top_k=top_k)
         metrics = make_metrics(
             start, _SINGLE_PARTITION_QUERY_RU, cross_partition=False
         )
         return RunbookSearchResult(
             service_id=service_id,
             query=symptom_query,
-            matches=tuple(scored[:top_k]),
+            matches=matches,
             metrics=metrics,
         )
 
@@ -301,14 +290,9 @@ class LocalCosmosStore:
     ) -> tuple[AgentAction, OperationMetrics]:
         """Append an immutable AgentAction record to `incident_id`'s partition."""
         start = time.perf_counter()
-        require_non_empty(incident_id, "incident_id")
-        require_non_empty(summary, "summary")
-        require_non_empty(outcome, "outcome")
-        require_non_empty(agent_id, "agent_id")
-        if not isinstance(action_type, ActionType):
-            raise ValueError("action_type must be an ActionType")
-        if executed_at is not None:
-            require_tz_aware(executed_at, "executed_at")
+        validate_log_action_inputs(
+            incident_id, action_type, summary, outcome, agent_id, executed_at
+        )
 
         self._get_incident_item(incident_id)
         timestamp = (
@@ -344,18 +328,7 @@ class LocalCosmosStore:
     ) -> tuple[IncidentRecord, OperationMetrics]:
         """Mutate incident status if `_etag == etag`, else raise HTTP 412."""
         start = time.perf_counter()
-        require_non_empty(incident_id, "incident_id")
-        require_non_empty(etag, "etag")
-        if not isinstance(new_status, IncidentStatus):
-            raise ValueError("new_status must be an IncidentStatus")
-        if resolved_at is not None:
-            require_tz_aware(resolved_at, "resolved_at")
-            if new_status is not IncidentStatus.RESOLVED:
-                raise ValueError(
-                    "resolved_at is only valid when new_status is RESOLVED"
-                )
-        elif new_status is IncidentStatus.RESOLVED:
-            raise ValueError("RESOLVED status requires a timezone-aware resolved_at")
+        validate_status_update_inputs(incident_id, new_status, etag, resolved_at)
 
         current = self._get_incident_item(incident_id)
         if current.etag != etag:
@@ -386,14 +359,12 @@ class LocalCosmosStore:
     ) -> tuple[tuple[Incident, ...], OperationMetrics]:
         """Run a filtered cross-partition scan over all Incident partitions."""
         start = time.perf_counter()
-        if service_id is not None:
-            require_non_empty(service_id, "service_id")
-        if root_cause is not None:
-            require_non_empty(root_cause, "root_cause")
-        if severity is not None and not isinstance(severity, IncidentSeverity):
-            raise ValueError("severity must be an IncidentSeverity")
-        if status is not None and not isinstance(status, IncidentStatus):
-            raise ValueError("status must be an IncidentStatus")
+        validate_incident_query_filters(
+            service_id=service_id,
+            severity=severity,
+            status=status,
+            root_cause=root_cause,
+        )
 
         matches: list[Incident] = []
         for pk in self._incident_pks:
@@ -424,11 +395,11 @@ class LocalCosmosStore:
     ) -> tuple[tuple[AgentAction, ...], OperationMetrics]:
         """Run a filtered action scan (single-partition when incident_id is set)."""
         start = time.perf_counter()
-        if action_type is not None and not isinstance(action_type, ActionType):
-            raise ValueError("action_type must be an ActionType")
+        validate_action_query_filters(
+            incident_id=incident_id, action_type=action_type
+        )
 
         if incident_id is not None:
-            require_non_empty(incident_id, "incident_id")
             candidates = list(self._actions_in_partition(incident_id))
             ru = _SINGLE_PARTITION_QUERY_RU
             cross_partition = False
@@ -486,28 +457,13 @@ class LocalCosmosStore:
         service_pks: set[str],
         dataset: OntologyDataset,
     ) -> None:
-        depends_on: dict[str, set[str]] = {}
-        depended_on_by: dict[str, set[str]] = {}
-        for dep in dataset.service_dependencies:
-            depends_on.setdefault(dep.service_id, set()).add(dep.depends_on_service_id)
-            depended_on_by.setdefault(dep.depends_on_service_id, set()).add(
-                dep.service_id
-            )
-
-        subs_by_service: dict[str, set[str]] = {}
-        for sub in dataset.subscriptions:
-            subs_by_service.setdefault(sub.service_id, set()).add(sub.customer_id)
-
+        depends_on, depended_on_by, subs = index_service_relations(dataset)
         for service in dataset.services:
             svc_doc = _ServiceDoc(
                 service=service,
-                depends_on=tuple(sorted(depends_on.get(service.service_id, ()))),
-                depended_on_by=tuple(
-                    sorted(depended_on_by.get(service.service_id, ()))
-                ),
-                subscribed_customer_ids=tuple(
-                    sorted(subs_by_service.get(service.service_id, ()))
-                ),
+                depends_on=depends_on.get(service.service_id, ()),
+                depended_on_by=depended_on_by.get(service.service_id, ()),
+                subscribed_customer_ids=subs.get(service.service_id, ()),
             )
             _put(
                 partitions,

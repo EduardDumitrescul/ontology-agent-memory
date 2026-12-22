@@ -1,7 +1,8 @@
-"""Protocols, exceptions, and immutable DTOs for the Operational Support Agent."""
+"""Protocols, exceptions, shared helpers, and DTOs for the Support Agent."""
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -28,8 +29,8 @@ class ToolSpec:
     parameters: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        _require_non_empty(self.name, "name")
-        _require_non_empty(self.description, "description")
+        require_non_empty(self.name, "name")
+        require_non_empty(self.description, "description")
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +42,7 @@ class ToolCall:
     call_id: str = ""
 
     def __post_init__(self) -> None:
-        _require_non_empty(self.name, "name")
+        require_non_empty(self.name, "name")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,8 +57,8 @@ class ToolTrace:
     status: str
 
     def __post_init__(self) -> None:
-        _require_non_empty(self.name, "name")
-        _require_non_empty(self.status, "status")
+        require_non_empty(self.name, "name")
+        require_non_empty(self.status, "status")
         _require_non_negative_finite(self.duration_ms, "duration_ms")
         _require_non_negative_finite(self.ru_charge, "ru_charge")
 
@@ -100,7 +101,7 @@ class AgentRunResult:
     conflict_count: int = 0
 
     def __post_init__(self) -> None:
-        _require_non_empty(self.answer, "answer")
+        require_non_empty(self.answer, "answer")
         _require_non_negative_finite(self.total_latency_ms, "total_latency_ms")
         _require_non_negative_finite(self.store_latency_ms, "store_latency_ms")
         _require_non_negative_finite(self.total_ru, "total_ru")
@@ -135,9 +136,29 @@ class LLMClient(Protocol):
         ...
 
 
-def _require_non_empty(value: str, field_name: str) -> None:
+def require_non_empty(value: Any, field_name: str) -> None:
+    """Raise ValueError if `value` is not a non-empty string."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
+
+
+def coerce_tool_arguments(raw: Any) -> dict[str, Any]:
+    """Normalize provider tool-call arguments (mapping, JSON str, or None)."""
+    if raw is None:
+        return {}
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise LLMProviderError(f"Invalid JSON tool arguments: {raw}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMProviderError("Tool arguments JSON must decode to an object")
+        return parsed
+    raise LLMProviderError(
+        f"Unsupported tool arguments type: {type(raw).__name__}"
+    )
 
 
 def _require_non_negative_finite(value: float, field_name: str) -> None:

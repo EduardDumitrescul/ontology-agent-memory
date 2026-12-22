@@ -7,7 +7,10 @@ from typing import Any
 
 import pytest
 from helpers import BASE_TIME, make_empty_dataset, make_mini_dataset
-from operational.store.fake_cosmos import FakeCosmosContainer
+from operational.store.fake_cosmos import (
+    FAKE_MATCH_CONDITION,
+    FakeCosmosContainer,
+)
 
 from agent_memory.data.generator import DEFAULT_REFERENCE_TIME, generate_dataset
 from agent_memory.data.ground_truth import (
@@ -140,7 +143,9 @@ def store(request: pytest.FixtureRequest) -> OntologyStore:
     """Run every contract test against both LocalCosmosStore and AzureCosmosStore."""
     if request.param == "local":
         return LocalCosmosStore()
-    return AzureCosmosStore(FakeCosmosContainer())
+    return AzureCosmosStore(
+        FakeCosmosContainer(), match_condition=FAKE_MATCH_CONDITION
+    )
 
 
 class TestDatasetLoading:

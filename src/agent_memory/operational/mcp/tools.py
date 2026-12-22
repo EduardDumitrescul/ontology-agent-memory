@@ -25,12 +25,17 @@ from agent_memory.operational.store import (
     OperationMetrics,
     TraversalDirection,
 )
+from agent_memory.operational.store.validation import (
+    require_direction,
+    require_non_empty,
+    require_positive_int,
+    validate_status_update_inputs,
+)
 
 ONTOLOGY_SCHEMA_URI = "ontology://schema"
 
 _HTTP_BAD_REQUEST = 400
 _HTTP_NOT_FOUND = 404
-_VALID_DIRECTIONS = frozenset({"upstream", "downstream", "both"})
 _CONFLICT_RETRY_HINT = (
     "Re-read get_incident_context to fetch the latest etag before retrying."
 )
@@ -104,7 +109,7 @@ class OntologyMcpTools:
         self, incident_id: str, as_of: str | None = None
     ) -> dict[str, Any]:
         """Return incident details, _etag, service, SLA, customers, and actions."""
-        _require_non_empty_str(incident_id, "incident_id")
+        require_non_empty(incident_id, "incident_id")
         parsed_as_of = _parse_optional_iso(as_of, "as_of")
         ctx = self._store.get_incident_context(incident_id, as_of=parsed_as_of)
         return {
@@ -143,9 +148,9 @@ class OntologyMcpTools:
         direction: TraversalDirection = "both",
     ) -> dict[str, Any]:
         """Walk upstream/downstream service dependencies and linked incidents."""
-        _require_non_empty_str(service_id, "service_id")
-        _require_positive_int(depth, "depth")
-        _require_direction(direction)
+        require_non_empty(service_id, "service_id")
+        require_positive_int(depth, "depth")
+        require_direction(direction)
         result = self._store.traverse_dependencies(
             service_id, depth=depth, direction=direction
         )
@@ -171,9 +176,9 @@ class OntologyMcpTools:
         top_k: int = DEFAULT_RUNBOOK_TOP_K,
     ) -> dict[str, Any]:
         """Search a service's runbooks using hybrid vector + lexical scoring."""
-        _require_non_empty_str(service_id, "service_id")
+        require_non_empty(service_id, "service_id")
         _require_str(symptom_query, "symptom_query")
-        _require_positive_int(top_k, "top_k")
+        require_positive_int(top_k, "top_k")
         result = self._store.find_runbooks(service_id, symptom_query, top_k=top_k)
         return {
             "status": "ok",
@@ -202,10 +207,10 @@ class OntologyMcpTools:
         executed_at: str | None = None,
     ) -> dict[str, Any]:
         """Append an immutable episodic AgentAction record to an incident."""
-        _require_non_empty_str(incident_id, "incident_id")
-        _require_non_empty_str(summary, "summary")
-        _require_non_empty_str(outcome, "outcome")
-        _require_non_empty_str(agent_id, "agent_id")
+        require_non_empty(incident_id, "incident_id")
+        require_non_empty(summary, "summary")
+        require_non_empty(outcome, "outcome")
+        require_non_empty(agent_id, "agent_id")
         parsed_type = _parse_enum(action_type, ActionType, "action_type")
         parsed_time = _parse_optional_iso(executed_at, "executed_at")
         action, metrics = self._store.log_agent_action(
@@ -231,14 +236,11 @@ class OntologyMcpTools:
         resolved_at: str | None = None,
     ) -> dict[str, Any]:
         """Mutate an incident's status using optimistic _etag concurrency."""
-        _require_non_empty_str(incident_id, "incident_id")
-        _require_non_empty_str(etag, "etag")
         parsed_status = _parse_enum(new_status, IncidentStatus, "new_status")
         parsed_resolved = _parse_optional_iso(resolved_at, "resolved_at")
-        if parsed_status is IncidentStatus.RESOLVED and parsed_resolved is None:
-            raise ValueError("RESOLVED status requires a timezone-aware resolved_at")
-        if parsed_status is not IncidentStatus.RESOLVED and parsed_resolved is not None:
-            raise ValueError("resolved_at is only valid when new_status is RESOLVED")
+        validate_status_update_inputs(
+            incident_id, parsed_status, etag, parsed_resolved
+        )
 
         record, metrics = self._store.update_incident_status(
             incident_id,
@@ -297,22 +299,6 @@ def _serialize_metrics(metrics: OperationMetrics) -> dict[str, Any]:
 def _require_str(value: Any, field_name: str) -> None:
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be a string")
-
-
-def _require_non_empty_str(value: Any, field_name: str) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{field_name} must be a non-empty string")
-
-
-def _require_positive_int(value: Any, field_name: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{field_name} must be a positive integer")
-
-
-def _require_direction(value: Any) -> None:
-    if not isinstance(value, str) or value not in _VALID_DIRECTIONS:
-        allowed = ", ".join(sorted(_VALID_DIRECTIONS))
-        raise ValueError(f"direction must be one of: {allowed}")
 
 
 def _parse_enum(value: Any, enum_cls: type[_EnumT], field_name: str) -> _EnumT:

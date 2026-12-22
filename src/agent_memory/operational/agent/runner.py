@@ -11,115 +11,11 @@ from agent_memory.operational.agent.protocols import (
     AgentRunResult,
     LLMClient,
     ToolCall,
-    ToolSpec,
     ToolTrace,
+    require_non_empty,
 )
+from agent_memory.operational.agent.tool_specs import MCP_TOOL_SPECS
 from agent_memory.operational.mcp import OntologyMcpTools
-
-MCP_TOOL_SPECS: tuple[ToolSpec, ...] = (
-    ToolSpec(
-        name="get_incident_context",
-        description=(
-            "Fetch incident details, _etag, service, SLA, SLA response state, "
-            "direct impacted customers, and recent actions."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "incident_id": {"type": "string"},
-                "as_of": {
-                    "type": "string",
-                    "description": "Optional tz-aware ISO-8601 timestamp (e.g. Z).",
-                },
-            },
-            "required": ["incident_id"],
-        },
-    ),
-    ToolSpec(
-        name="list_active_incidents",
-        description=(
-            "List all non-RESOLVED incidents with current _etags, oldest first."
-        ),
-        parameters={"type": "object", "properties": {}, "required": []},
-    ),
-    ToolSpec(
-        name="traverse_dependencies",
-        description=(
-            "Walk upstream and/or downstream service dependencies, impacted "
-            "customers, and linked incidents."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "service_id": {"type": "string"},
-                "depth": {"type": "integer"},
-                "direction": {
-                    "type": "string",
-                    "enum": ["upstream", "downstream", "both"],
-                },
-            },
-            "required": ["service_id"],
-        },
-    ),
-    ToolSpec(
-        name="find_runbooks",
-        description=(
-            "Search a service's runbooks by symptoms using hybrid vector + "
-            "lexical similarity."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "service_id": {"type": "string"},
-                "symptom_query": {"type": "string"},
-                "top_k": {"type": "integer"},
-            },
-            "required": ["service_id", "symptom_query"],
-        },
-    ),
-    ToolSpec(
-        name="log_agent_action",
-        description="Append an immutable episodic AgentAction record to an incident.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "incident_id": {"type": "string"},
-                "action_type": {
-                    "type": "string",
-                    "enum": ["DIAGNOSE", "MITIGATE", "ESCALATE", "NOTE"],
-                },
-                "summary": {"type": "string"},
-                "outcome": {"type": "string"},
-                "agent_id": {"type": "string"},
-                "executed_at": {"type": "string"},
-            },
-            "required": ["incident_id", "action_type", "summary", "outcome"],
-        },
-    ),
-    ToolSpec(
-        name="update_incident_status",
-        description=(
-            "Update an incident's status using optimistic _etag concurrency "
-            "(returns HTTP 412 conflict on stale etag)."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "incident_id": {"type": "string"},
-                "new_status": {
-                    "type": "string",
-                    "enum": ["OPEN", "INVESTIGATING", "MITIGATED", "RESOLVED"],
-                },
-                "etag": {"type": "string"},
-                "resolved_at": {
-                    "type": "string",
-                    "description": "Required tz-aware ISO-8601 timestamp for RESOLVED.",
-                },
-            },
-            "required": ["incident_id", "new_status", "etag"],
-        },
-    ),
-)
 
 _SYSTEM_PROMPT_TEMPLATE = (
     "You are an Enterprise IT Support Operations agent grounded in an "
@@ -157,8 +53,7 @@ class SupportAgent:
 
     def run(self, prompt: str) -> AgentRunResult:
         """Run a multi-turn tool-calling session until the LLM produces an answer."""
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("prompt must be a non-empty string")
+        require_non_empty(prompt, "prompt")
 
         run_start = time.perf_counter()
         system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(
@@ -231,8 +126,8 @@ class SupportAgent:
         ru_charge = 0.0
         store_ms = 0.0
         if isinstance(metrics, dict):
-            ru_charge = float(metrics.get("ru_charge", 0.0))
-            store_ms = float(metrics.get("latency_ms", 0.0))
+            ru_charge = float(metrics.get("ru_charge") or 0.0)
+            store_ms = float(metrics.get("latency_ms") or 0.0)
 
         trace = ToolTrace(
             name=call.name,

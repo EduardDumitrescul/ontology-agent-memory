@@ -13,6 +13,8 @@ _EQ_CLAUSE = re.compile(r"^c\.(\w+)\s*=\s*(@\w+)$")
 _NE_CLAUSE = re.compile(r"^c\.(\w+)\s*!=\s*(@\w+)$")
 _ARRAY_CONTAINS_CLAUSE = re.compile(r"^ARRAY_CONTAINS\((@\w+),\s*c\.(\w+)\)$")
 
+FAKE_MATCH_CONDITION = "IfNotModified"
+
 
 class CaseInsensitiveMapping(MutableMapping[str, str]):
     """Minimal MutableMapping (not a dict) mirroring azure.core.CaseInsensitiveDict."""
