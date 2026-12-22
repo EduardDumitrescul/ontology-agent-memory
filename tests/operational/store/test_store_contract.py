@@ -525,26 +525,29 @@ class TestRunbookHybridSearch:
         assert 0.0 <= blank_query.matches[0].score <= 1.0
 
     @pytest.mark.parametrize(
-        ("service_id", "top_k", "exc_type"),
+        ("service_id", "symptom_query", "top_k", "exc_type"),
         [
-            ("", 3, ValueError),
-            ("svc-missing", 3, EntityNotFoundError),
-            ("svc-core", 0, ValueError),
-            ("svc-core", -2, ValueError),
-            ("svc-core", True, ValueError),
+            ("", "503", 3, ValueError),
+            ("svc-missing", "503", 3, EntityNotFoundError),
+            ("svc-core", None, 3, ValueError),
+            ("svc-core", 503, 3, ValueError),
+            ("svc-core", "503", 0, ValueError),
+            ("svc-core", "503", -2, ValueError),
+            ("svc-core", "503", True, ValueError),
         ],
     )
     def test_find_runbooks_rejects_invalid_arguments(
         self,
         store: OntologyStore,
         service_id: str,
+        symptom_query: Any,
         top_k: Any,
         exc_type: type[Exception],
     ) -> None:
         store.load_dataset(make_mini_dataset(), BASE_TIME)
 
         with pytest.raises(exc_type):
-            store.find_runbooks(service_id, "503", top_k=top_k)
+            store.find_runbooks(service_id, symptom_query, top_k=top_k)
 
 
 class TestLiveMutationsAndOptimisticConcurrency:
@@ -769,6 +772,20 @@ class TestLiveMutationsAndOptimisticConcurrency:
                 "inc-breach",
                 IncidentStatus.RESOLVED,
                 etag,
+                resolved_at=ds.incidents[0].opened_at - timedelta(minutes=1),
+            )
+
+    def test_update_incident_status_prefers_value_error_over_stale_etag(
+        self, store: OntologyStore
+    ) -> None:
+        ds = make_mini_dataset()
+        store.load_dataset(ds, BASE_TIME)
+
+        with pytest.raises(ValueError, match="resolved_at"):
+            store.update_incident_status(
+                "inc-breach",
+                IncidentStatus.RESOLVED,
+                '"stale-etag"',
                 resolved_at=ds.incidents[0].opened_at - timedelta(minutes=1),
             )
 

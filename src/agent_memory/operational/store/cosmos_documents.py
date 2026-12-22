@@ -29,20 +29,22 @@ from agent_memory.operational.store.validation import (
 META_REF_TIME_ID = "Meta:reference_time"
 
 
+def build_reference_time_doc(reference_time: datetime) -> dict[str, Any]:
+    """Serialize the `Meta:reference_time` commit-marker document."""
+    return {
+        "id": META_REF_TIME_ID,
+        "pk": CATALOG_PARTITION_KEY,
+        "entity_type": "Metadata",
+        "value": reference_time.isoformat(),
+    }
+
+
 def build_dataset_documents(
     dataset: OntologyDataset,
-    reference_time: datetime,
     embed_fn: Callable[[str], tuple[float, ...]],
 ) -> list[dict[str, Any]]:
-    """Serialize an entire OntologyDataset into polymorphic `/pk` JSON docs."""
-    docs: list[dict[str, Any]] = [
-        {
-            "id": META_REF_TIME_ID,
-            "pk": CATALOG_PARTITION_KEY,
-            "entity_type": "Metadata",
-            "value": reference_time.isoformat(),
-        }
-    ]
+    """Serialize all OntologyDataset entity docs (excluding `Meta:reference_time`)."""
+    docs: list[dict[str, Any]] = []
     for customer in dataset.customers:
         docs.append(
             {

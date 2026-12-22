@@ -24,6 +24,7 @@ from agent_memory.data.models import (
 from agent_memory.operational.store.cosmos_documents import (
     META_REF_TIME_ID,
     build_dataset_documents,
+    build_reference_time_doc,
     parse_action,
     parse_customer,
     parse_incident,
@@ -57,6 +58,7 @@ from agent_memory.operational.store.validation import (
     require_direction,
     require_non_empty,
     require_positive_int,
+    require_str,
     require_tz_aware,
     validate_action_query_filters,
     validate_dataset,
@@ -78,11 +80,22 @@ ResponseHook = Callable[[Mapping[str, Any], Any], None]
 class CosmosContainerProtocol(Protocol):
     """Minimal subset of `azure.cosmos.ContainerProxy` used by `AzureCosmosStore`."""
 
-    def upsert_item(self, body: dict[str, Any]) -> dict[str, Any]:
+    def upsert_item(
+        self,
+        body: dict[str, Any],
+        *,
+        response_hook: ResponseHook | None = None,
+    ) -> dict[str, Any]:
         """Insert or replace a JSON document."""
         ...
 
-    def read_item(self, item: str, partition_key: str) -> dict[str, Any]:
+    def read_item(
+        self,
+        item: str,
+        partition_key: str,
+        *,
+        response_hook: ResponseHook | None = None,
+    ) -> dict[str, Any]:
         """Point-read a single document by `(id, pk)`."""
         ...
 
@@ -93,6 +106,7 @@ class CosmosContainerProtocol(Protocol):
         *,
         etag: str,
         match_condition: Any,
+        response_hook: ResponseHook | None = None,
     ) -> dict[str, Any]:
         """Conditionally replace a document enforcing optimistic `_etag` check."""
         ...
@@ -174,14 +188,14 @@ class AzureCosmosStore:
     def load_dataset(
         self, dataset: OntologyDataset, reference_time: datetime
     ) -> None:
-        """Validate, upsert new docs, and prune stale `(id, pk)` pairs."""
+        """Validate, upsert entity docs, prune stale keys, then commit clock."""
         require_tz_aware(reference_time, "reference_time")
         validate_dataset(dataset)
         documents = build_dataset_documents(
             dataset,
-            reference_time,
             lambda text: embed_checked(self._embedder, self._embedding_dim, text),
         )
+        meta_doc = build_reference_time_doc(reference_time)
 
         existing = [
             (doc["id"], doc["pk"])
@@ -189,16 +203,25 @@ class AzureCosmosStore:
                 "SELECT c.id, c.pk FROM c", enable_cross_partition_query=True
             )
         ]
-        # Upsert all replacement docs before pruning stale keys so mid-reload
-        # failures never leave the container wiped empty.
+        # Invalidate cached clock before mutating container; commit Meta last
+        # so mid-reload failures leave the prior reference_time untouched.
+        self._reference_time = None
+
         for doc in documents:
             self._container.upsert_item(doc)
 
-        new_keys = {(doc["id"], doc["pk"]) for doc in documents}
+        new_keys = {(doc["id"], doc["pk"]) for doc in documents} | {
+            (META_REF_TIME_ID, CATALOG_PARTITION_KEY)
+        }
         for doc_id, pk in existing:
             if (doc_id, pk) not in new_keys:
-                self._container.delete_item(item=doc_id, partition_key=pk)
+                try:
+                    self._container.delete_item(item=doc_id, partition_key=pk)
+                except Exception as exc:
+                    if not _is_http_status(exc, _HTTP_NOT_FOUND):
+                        raise
 
+        self._container.upsert_item(meta_doc)
         self._reference_time = reference_time
 
     def get_incident_context(
@@ -346,6 +369,7 @@ class AzureCosmosStore:
         """Rank runbooks inside `service_id`'s partition using hybrid scoring."""
         start = time.perf_counter()
         require_non_empty(service_id, "service_id")
+        require_str(symptom_query, "symptom_query")
         require_positive_int(top_k, "top_k")
         _, svc_ru = self._read_item(
             f"Service:{service_id}", service_id, "Service", service_id
@@ -401,8 +425,11 @@ class AzureCosmosStore:
             outcome=outcome,
             executed_at=timestamp,
         )
-        self._container.upsert_item(serialize_action_doc(action))
-        write_ru = self._last_ru()
+        charges, hook = _make_ru_hook()
+        self._container.upsert_item(
+            serialize_action_doc(action), response_hook=hook
+        )
+        write_ru = sum(charges, 0.0)
         metrics = make_metrics(
             start, read_ru + meta_ru + write_ru, cross_partition=False
         )
@@ -427,12 +454,14 @@ class AzureCosmosStore:
         updated = replace(existing, status=new_status, resolved_at=resolved_at)
         body = serialize_incident_doc(updated)
         match_condition = self._resolve_match_condition()
+        charges, hook = _make_ru_hook()
         try:
             replaced = self._container.replace_item(
                 item=body["id"],
                 body=body,
                 etag=etag,
                 match_condition=match_condition,
+                response_hook=hook,
             )
         except Exception as exc:
             if _is_http_status(exc, _HTTP_PRECONDITION_FAILED):
@@ -443,7 +472,7 @@ class AzureCosmosStore:
                 raise EntityNotFoundError("Incident", incident_id) from exc
             raise
 
-        write_ru = self._last_ru()
+        write_ru = sum(charges, 0.0)
         metrics = make_metrics(start, read_ru + write_ru, cross_partition=False)
         return IncidentRecord(incident=updated, etag=str(replaced["_etag"])), metrics
 
@@ -536,13 +565,16 @@ class AzureCosmosStore:
     def _read_item(
         self, doc_id: str, pk: str, entity_type: str, entity_id: str
     ) -> tuple[dict[str, Any], float]:
+        charges, hook = _make_ru_hook()
         try:
-            doc = self._container.read_item(item=doc_id, partition_key=pk)
+            doc = self._container.read_item(
+                item=doc_id, partition_key=pk, response_hook=hook
+            )
         except Exception as exc:
             if _is_http_status(exc, _HTTP_NOT_FOUND):
                 raise EntityNotFoundError(entity_type, entity_id) from exc
             raise
-        return doc, self._last_ru()
+        return doc, sum(charges, 0.0)
 
     def _query_items(
         self,
@@ -554,10 +586,7 @@ class AzureCosmosStore:
     ) -> tuple[list[dict[str, Any]], float]:
         # Sum per-page RU charges via response_hook; return 0.0 if not invoked
         # so stale headers from a prior operation are never misattributed.
-        hook_charges: list[float] = []
-
-        def _capture_ru(headers: Mapping[str, Any], _body: Any) -> None:
-            hook_charges.append(_extract_ru_charge(headers))
+        charges, hook = _make_ru_hook()
 
         if cross_partition:
             items = list(
@@ -565,7 +594,7 @@ class AzureCosmosStore:
                     query,
                     parameters=parameters,
                     enable_cross_partition_query=True,
-                    response_hook=_capture_ru,
+                    response_hook=hook,
                 )
             )
         else:
@@ -574,10 +603,10 @@ class AzureCosmosStore:
                     query,
                     parameters=parameters,
                     partition_key=partition_key,
-                    response_hook=_capture_ru,
+                    response_hook=hook,
                 )
             )
-        return items, sum(hook_charges, 0.0)
+        return items, sum(charges, 0.0)
 
     def _read_service_cached(
         self, service_id: str, cache: dict[str, dict[str, Any]]
@@ -593,15 +622,30 @@ class AzureCosmosStore:
     def _read_customers(
         self, customer_ids: Iterable[str]
     ) -> tuple[tuple[Customer, ...], float]:
-        customers: list[Customer] = []
-        total_ru = 0.0
-        for cid in sorted(set(customer_ids)):
+        unique_ids = sorted(set(customer_ids))
+        if not unique_ids:
+            return (), 0.0
+        if len(unique_ids) == 1:
+            cid = unique_ids[0]
             doc, ru = self._read_item(
                 f"Customer:{cid}", CATALOG_PARTITION_KEY, "Customer", cid
             )
-            total_ru += ru
-            customers.append(parse_customer(doc))
-        return tuple(customers), total_ru
+            return (parse_customer(doc),), ru
+
+        docs, ru = self._query_items(
+            "SELECT * FROM c WHERE c.entity_type = @etype "
+            "AND ARRAY_CONTAINS(@customer_ids, c.customer_id)",
+            parameters=[
+                {"name": "@etype", "value": "Customer"},
+                {"name": "@customer_ids", "value": unique_ids},
+            ],
+            partition_key=CATALOG_PARTITION_KEY,
+        )
+        by_id = {doc["customer_id"]: parse_customer(doc) for doc in docs}
+        for cid in unique_ids:
+            if cid not in by_id:
+                raise EntityNotFoundError("Customer", cid)
+        return tuple(by_id[cid] for cid in unique_ids), ru
 
     def _query_partition_actions(
         self, incident_id: str
@@ -676,12 +720,14 @@ class AzureCosmosStore:
         self._match_condition = MatchConditions.IfNotModified
         return self._match_condition
 
-    def _last_ru(self) -> float:
-        conn = getattr(self._container, "client_connection", None)
-        headers = getattr(conn, "last_response_headers", None)
-        if not isinstance(headers, Mapping):
-            return 0.0
-        return _extract_ru_charge(headers)
+
+def _make_ru_hook() -> tuple[list[float], ResponseHook]:
+    charges: list[float] = []
+
+    def _capture(headers: Mapping[str, Any], _body: Any) -> None:
+        charges.append(_extract_ru_charge(headers))
+
+    return charges, _capture
 
 
 def _extract_ru_charge(headers: Mapping[str, Any]) -> float:

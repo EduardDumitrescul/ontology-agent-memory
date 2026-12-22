@@ -29,6 +29,7 @@ from agent_memory.operational.store.validation import (
     require_direction,
     require_non_empty,
     require_positive_int,
+    require_str,
     validate_status_update_inputs,
 )
 
@@ -177,7 +178,7 @@ class OntologyMcpTools:
     ) -> dict[str, Any]:
         """Search a service's runbooks using hybrid vector + lexical scoring."""
         require_non_empty(service_id, "service_id")
-        _require_str(symptom_query, "symptom_query")
+        require_str(symptom_query, "symptom_query")
         require_positive_int(top_k, "top_k")
         result = self._store.find_runbooks(service_id, symptom_query, top_k=top_k)
         return {
@@ -294,11 +295,6 @@ def _serialize_metrics(metrics: OperationMetrics) -> dict[str, Any]:
         "ru_charge": metrics.ru_charge,
         "cross_partition": metrics.cross_partition,
     }
-
-
-def _require_str(value: Any, field_name: str) -> None:
-    if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be a string")
 
 
 def _parse_enum(value: Any, enum_cls: type[_EnumT], field_name: str) -> _EnumT:

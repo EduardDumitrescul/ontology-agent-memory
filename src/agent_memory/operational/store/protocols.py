@@ -296,15 +296,25 @@ class OntologyStore(Protocol):
 
 
 def _require_non_empty(value: str, field_name: str) -> None:
-    if not value or not value.strip():
+    if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
 
 
 def _require_non_negative_finite(value: float, field_name: str) -> None:
-    if not math.isfinite(value) or value < 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or value < 0
+    ):
         raise ValueError(f"{field_name} must be a non-negative finite number")
 
 
 def _require_unit_interval(value: float, field_name: str) -> None:
-    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or not 0.0 <= value <= 1.0
+    ):
         raise ValueError(f"{field_name} must be a finite number in [0.0, 1.0]")

@@ -40,9 +40,15 @@ class ToolCall:
     name: str
     arguments: Mapping[str, Any]
     call_id: str = ""
+    thought_signature: bytes | None = None
 
     def __post_init__(self) -> None:
         require_non_empty(self.name, "name")
+        if (
+            self.thought_signature is not None
+            and not isinstance(self.thought_signature, bytes)
+        ):
+            raise ValueError("thought_signature must be bytes or None")
 
 
 @dataclass(frozen=True, slots=True)

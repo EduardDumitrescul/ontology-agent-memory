@@ -209,9 +209,14 @@ def embed_checked(
         raise ValueError(
             f"Embedder returned {len(vector)} dims, expected {expected_dim}"
         )
-    if not all(math.isfinite(x) for x in vector):
+    if not all(
+        not isinstance(x, bool)
+        and isinstance(x, int | float)
+        and math.isfinite(x)
+        for x in vector
+    ):
         raise ValueError("Embedder returned non-finite vector values")
-    return vector
+    return tuple(float(x) for x in vector)
 
 
 def make_metrics(
@@ -224,6 +229,12 @@ def make_metrics(
         ru_charge=round(ru_charge, 2),
         cross_partition=cross_partition,
     )
+
+
+def require_str(value: Any, field_name: str) -> None:
+    """Raise ValueError if `value` is not a string."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
 
 
 def require_non_empty(value: Any, field_name: str) -> None:

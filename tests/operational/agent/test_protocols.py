@@ -33,6 +33,13 @@ class TestAgentDTOValidation:
         with pytest.raises(ValueError, match="name"):
             ToolCall(name=bad_name, arguments={})
 
+    @pytest.mark.parametrize("bad_sig", ["not-bytes", 123])
+    def test_tool_call_rejects_non_bytes_thought_signature(
+        self, bad_sig: Any
+    ) -> None:
+        with pytest.raises(ValueError, match="thought_signature"):
+            ToolCall(name="find_runbooks", arguments={}, thought_signature=bad_sig)
+
     def test_llm_response_rejects_empty_text_and_no_tool_calls(self) -> None:
         with pytest.raises(ValueError, match="non-empty"):
             LLMResponse(text="   ", tool_calls=())

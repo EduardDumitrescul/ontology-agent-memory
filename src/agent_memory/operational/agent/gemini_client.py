@@ -60,15 +60,17 @@ class GeminiLLMClient:
             response = self._client.models.generate_content(
                 model=self._model, contents=contents, config=config
             )
-        except (ValueError, TypeError):
-            raise
         except Exception as exc:
+            if (
+                isinstance(exc, ValueError | TypeError)
+                and not _is_validation_error(exc)
+            ):
+                raise
             raise LLMProviderError(
                 f"Gemini request failed ({self._model}): {exc}"
             ) from exc
 
-        raw_calls = getattr(response, "function_calls", None) or ()
-        parsed_calls = tuple(_parse_gemini_call(call) for call in raw_calls)
+        parsed_calls = _extract_gemini_calls(response)
         text = _extract_gemini_text(response, has_function_calls=bool(parsed_calls))
         if not text and not parsed_calls:
             raise LLMProviderError(
@@ -93,9 +95,10 @@ def _format_gemini_declaration(spec: ToolSpec) -> dict[str, Any]:
         "name": spec.name,
         "description": spec.description,
     }
-    # Gemini rejects OBJECT schemas with empty `properties`; omit for 0-arg tools.
+    # Use parameters_json_schema for standard lowercase JSON Schema; omit for
+    # 0-arg tools because Gemini rejects OBJECT schemas with empty `properties`.
     if spec.parameters.get("properties"):
-        decl["parameters"] = dict(spec.parameters)
+        decl["parameters_json_schema"] = dict(spec.parameters)
     return decl
 
 
@@ -120,7 +123,10 @@ def _format_gemini_messages(
                 }
                 if call.call_id:
                     fn_call["id"] = call.call_id
-                parts.append({"function_call": fn_call})
+                part_dict: dict[str, Any] = {"function_call": fn_call}
+                if call.thought_signature:
+                    part_dict["thought_signature"] = call.thought_signature
+                parts.append(part_dict)
             # Gemini rejects empty `parts: []`; skip blank assistant messages.
             if parts:
                 contents.append({"role": "model", "parts": parts})
@@ -144,7 +150,29 @@ def _format_gemini_messages(
     return "\n\n".join(system_parts), contents
 
 
-def _parse_gemini_call(call: Any) -> ToolCall:
+def _extract_gemini_calls(response: Any) -> tuple[ToolCall, ...]:
+    candidates = getattr(response, "candidates", None)
+    if candidates:
+        content = getattr(candidates[0], "content", None)
+        parts = getattr(content, "parts", None) or ()
+        part_calls: list[ToolCall] = []
+        for part in parts:
+            fn_call = getattr(part, "function_call", None)
+            if fn_call is not None:
+                raw_sig = getattr(part, "thought_signature", None)
+                sig = raw_sig if isinstance(raw_sig, bytes) and raw_sig else None
+                part_calls.append(
+                    _parse_gemini_call(fn_call, thought_signature=sig)
+                )
+        if part_calls:
+            return tuple(part_calls)
+    raw_calls = getattr(response, "function_calls", None) or ()
+    return tuple(_parse_gemini_call(call) for call in raw_calls)
+
+
+def _parse_gemini_call(
+    call: Any, *, thought_signature: bytes | None = None
+) -> ToolCall:
     name = getattr(call, "name", None)
     if not isinstance(name, str) or not name.strip():
         raise LLMProviderError("Gemini returned a function_call with empty name")
@@ -152,7 +180,12 @@ def _parse_gemini_call(call: Any) -> ToolCall:
         name=name.strip(),
         arguments=coerce_tool_arguments(getattr(call, "args", None)),
         call_id=str(getattr(call, "id", "") or ""),
+        thought_signature=thought_signature,
     )
+
+
+def _is_validation_error(exc: Exception) -> bool:
+    return any(cls.__name__ == "ValidationError" for cls in type(exc).__mro__)
 
 
 def _extract_gemini_text(response: Any, *, has_function_calls: bool) -> str:

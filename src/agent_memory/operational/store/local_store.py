@@ -46,6 +46,7 @@ from agent_memory.operational.store.validation import (
     require_direction,
     require_non_empty,
     require_positive_int,
+    require_str,
     require_tz_aware,
     validate_action_query_filters,
     validate_dataset,
@@ -257,6 +258,7 @@ class LocalCosmosStore:
         """Rank runbooks in `service_id`'s partition using hybrid similarity."""
         start = time.perf_counter()
         require_non_empty(service_id, "service_id")
+        require_str(symptom_query, "symptom_query")
         require_positive_int(top_k, "top_k")
         self._get_service_doc(service_id)
 
@@ -331,16 +333,15 @@ class LocalCosmosStore:
         validate_status_update_inputs(incident_id, new_status, etag, resolved_at)
 
         current = self._get_incident_item(incident_id)
+        updated = replace(
+            current.payload, status=new_status, resolved_at=resolved_at
+        )
         if current.etag != etag:
             raise ConcurrencyConflictError(
                 incident_id=incident_id,
                 expected_etag=etag,
                 actual_etag=current.etag,
             )
-
-        updated = replace(
-            current.payload, status=new_status, resolved_at=resolved_at
-        )
         next_item: _StoredItem[_StoredPayload] = _StoredItem(
             updated, version=current.version + 1
         )

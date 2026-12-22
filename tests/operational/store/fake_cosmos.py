@@ -66,20 +66,37 @@ class FakeCosmosContainer:
         self.queries: list[str] = []
         self.last_match_condition: Any = None
 
-    def upsert_item(self, body: dict[str, Any]) -> dict[str, Any]:
+    def upsert_item(
+        self,
+        body: dict[str, Any],
+        *,
+        response_hook: Callable[[Mapping[str, Any], Any], None] | None = None,
+    ) -> dict[str, Any]:
         doc = copy.deepcopy(body)
         doc["_etag"] = f'"{uuid.uuid4()}"'
         self._partitions.setdefault(doc["pk"], {})[doc["id"]] = doc
-        self._set_ru(5.0)
-        return copy.deepcopy(doc)
+        headers = self._set_ru(5.0)
+        result = copy.deepcopy(doc)
+        if response_hook is not None:
+            response_hook(headers, result)
+        return result
 
-    def read_item(self, item: str, partition_key: str) -> dict[str, Any]:
+    def read_item(
+        self,
+        item: str,
+        partition_key: str,
+        *,
+        response_hook: Callable[[Mapping[str, Any], Any], None] | None = None,
+    ) -> dict[str, Any]:
         doc = self._partitions.get(partition_key, {}).get(item)
         if doc is None:
             self._set_ru(1.0)
             raise FakeCosmosHttpError(404, f"Not found: {item}")
-        self._set_ru(1.0)
-        return copy.deepcopy(doc)
+        headers = self._set_ru(1.0)
+        result = copy.deepcopy(doc)
+        if response_hook is not None:
+            response_hook(headers, result)
+        return result
 
     def replace_item(
         self,
@@ -88,6 +105,7 @@ class FakeCosmosContainer:
         *,
         etag: str,
         match_condition: Any,
+        response_hook: Callable[[Mapping[str, Any], Any], None] | None = None,
     ) -> dict[str, Any]:
         if match_condition is None:
             raise TypeError("match_condition must not be None")
@@ -103,8 +121,11 @@ class FakeCosmosContainer:
         updated = copy.deepcopy(body)
         updated["_etag"] = f'"{uuid.uuid4()}"'
         self._partitions[pk][item] = updated
-        self._set_ru(5.5)
-        return copy.deepcopy(updated)
+        headers = self._set_ru(5.5)
+        result = copy.deepcopy(updated)
+        if response_hook is not None:
+            response_hook(headers, result)
+        return result
 
     def delete_item(self, item: str, partition_key: str) -> None:
         partition = self._partitions.get(partition_key)

@@ -25,6 +25,7 @@ from agent_memory.operational.store import (
     hybrid_similarity_score,
     lexical_overlap_score,
 )
+from agent_memory.operational.store.validation import embed_checked
 
 
 def make_metrics(
@@ -71,10 +72,17 @@ class TestStoreExceptions:
 
     @pytest.mark.parametrize(
         ("entity_type", "entity_id"),
-        [("", "inc-1"), ("   ", "inc-1"), ("Incident", ""), ("Incident", "   ")],
+        [
+            ("", "inc-1"),
+            ("   ", "inc-1"),
+            ("Incident", ""),
+            ("Incident", "   "),
+            (123, "inc-1"),
+            ("Incident", None),
+        ],
     )
     def test_entity_not_found_rejects_blank_fields(
-        self, entity_type: str, entity_id: str
+        self, entity_type: Any, entity_id: Any
     ) -> None:
         with pytest.raises(ValueError, match="non-empty"):
             EntityNotFoundError(entity_type, entity_id)
@@ -132,13 +140,15 @@ class TestStoreDTOs:
             (-0.1, 1.0, "latency_ms"),
             (float("nan"), 1.0, "latency_ms"),
             (float("inf"), 1.0, "latency_ms"),
+            (True, 1.0, "latency_ms"),
             (1.0, -0.5, "ru_charge"),
             (1.0, float("nan"), "ru_charge"),
             (1.0, float("-inf"), "ru_charge"),
+            (1.0, False, "ru_charge"),
         ],
     )
     def test_operation_metrics_rejects_negative_or_non_finite_values(
-        self, latency_ms: float, ru_charge: float, match: str
+        self, latency_ms: Any, ru_charge: Any, match: str
     ) -> None:
         with pytest.raises(ValueError, match=match):
             OperationMetrics(latency_ms=latency_ms, ru_charge=ru_charge)
@@ -225,16 +235,18 @@ class TestStoreDTOs:
             (-0.01, 0.5, 0.5, "score"),
             (1.01, 0.5, 0.5, "score"),
             (float("nan"), 0.5, 0.5, "score"),
+            (True, 0.5, 0.5, "score"),
             (0.5, float("inf"), 0.5, "vector_score"),
+            (0.5, False, 0.5, "vector_score"),
             (0.5, 0.5, -0.1, "lexical_score"),
             (0.5, 0.5, float("nan"), "lexical_score"),
         ],
     )
     def test_runbook_match_rejects_out_of_range_or_non_finite_scores(
         self,
-        score: float,
-        vector_score: float,
-        lexical_score: float,
+        score: Any,
+        vector_score: Any,
+        lexical_score: Any,
         match: str,
     ) -> None:
         ds = make_mini_dataset()
@@ -306,6 +318,42 @@ class TestDeterministicHashEmbedder:
         embedder = DeterministicHashEmbedder(dimensions=16)
 
         assert embedder.embed(blank_text) == (0.0,) * 16
+
+    @pytest.mark.parametrize("bad_text", [None, 503, ["503"]])
+    def test_embed_rejects_non_string_input(self, bad_text: Any) -> None:
+        embedder = DeterministicHashEmbedder(dimensions=16)
+
+        with pytest.raises(ValueError, match="string"):
+            embedder.embed(bad_text)
+
+    def test_embed_checked_returns_immutable_float_tuple_for_list_embedder(
+        self,
+    ) -> None:
+        class _ListEmbedder:
+            dimensions = 2
+
+            def embed(self, text: str) -> Any:
+                _ = text
+                return [1, 0.5]
+
+        vec = embed_checked(_ListEmbedder(), 2, "503")
+
+        assert isinstance(vec, tuple)
+        assert vec == (1.0, 0.5)
+
+    @pytest.mark.parametrize("bad_vec", [[True, 0.5], ["1.0", 0.5]])
+    def test_embed_checked_rejects_bool_or_non_numeric_elements(
+        self, bad_vec: list[Any]
+    ) -> None:
+        class _InvalidEmbedder:
+            dimensions = 2
+
+            def embed(self, text: str) -> Any:
+                _ = text
+                return bad_vec
+
+        with pytest.raises(ValueError, match="non-finite"):
+            embed_checked(_InvalidEmbedder(), 2, "503")
 
     def test_ranks_matching_symptom_runbook_above_unrelated_runbook(self) -> None:
         embedder = DeterministicHashEmbedder()
@@ -381,6 +429,13 @@ class TestSimilarityScoring:
         assert math.isclose(
             lexical_overlap_score(query, document), expected, abs_tol=1e-9
         )
+
+    @pytest.mark.parametrize(("query", "document"), [(None, "doc"), ("q", 123)])
+    def test_lexical_overlap_score_rejects_non_string_inputs(
+        self, query: Any, document: Any
+    ) -> None:
+        with pytest.raises(ValueError, match="strings"):
+            lexical_overlap_score(query, document)
 
     def test_hybrid_score_uses_default_weights_and_clamps_negative_cosine(
         self,

@@ -39,6 +39,8 @@ class DeterministicHashEmbedder:
 
     def embed(self, text: str) -> tuple[float, ...]:
         """Embed text into an L2-normalized vector of length `dimensions`."""
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
         tokens = _tokenize(text)
         if not tokens:
             return (0.0,) * self._dimensions
@@ -80,6 +82,8 @@ def cosine_similarity(
 
 def lexical_overlap_score(query: str, document: str) -> float:
     """Return fraction in [0.0, 1.0] of unique query tokens present in document."""
+    if not isinstance(query, str) or not isinstance(document, str):
+        raise ValueError("query and document must be strings")
     query_tokens = set(_tokenize(query))
     if not query_tokens:
         return 0.0

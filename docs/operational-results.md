@@ -11,41 +11,41 @@
 | Stack | Cat A (S1–S4) | Cat B (S5–S8) | Cat C (S9–S12) | Total | Typical Store Latency |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Operational** (`LocalCosmosStore` + MCP) | **4 / 4 PASS** | **4 / 4 PASS** | 4 UNSUPPORTED | **8 / 12 PASS** | `0.07–0.80 ms` (in-mem) |
-| **Operational** (`AzureCosmosStore` adapter, offline fake) | **4 / 4 PASS** *(offline fake)* | **4 / 4 PASS** *(offline fake)* | 4 UNSUPPORTED | **8 / 12 PASS** *(offline fake)* | Point reads `~5–8 RU (est.)` |
+| **Operational** (`AzureCosmosStore` adapter, offline fake) | **4 / 4 PASS** *(offline fake)* | **4 / 4 PASS** *(offline fake)* | 4 UNSUPPORTED | **8 / 12 PASS** *(offline fake)* | Context reads `~8.0 RU (offline fake)` |
 | **Governed** (Databricks + Genie, [governed-results.md](./governed-results.md)) | 2 / 4 PASS *(S3, S4 UNSUP)* | **4 / 4 PASS** | **4 / 4 PASS** | **10 / 12 PASS** | `203 ms – 2.04 s` SQL + `~5–8 s` Genie |
 | **Hybrid Pattern** *(projected union; CDC not implemented)* | Projected 4 / 4 | Projected 4 / 4 | Projected 4 / 4 | **Projected 12 / 12** | Hot loop in ms · BI in s |
 
-Both Operational backends (`LocalCosmosStore` and `AzureCosmosStore`) pass the exact same **84-test contract suite** and **12-scenario evaluator** (`evaluate_operational`) 1:1.
+Both Operational backends (`LocalCosmosStore` and `AzureCosmosStore`) pass the exact same **87-test contract suite** and **12-scenario evaluator** (`evaluate_operational`) 1:1.
 
 ---
 
 ## 2. Per-Scenario Results (`evaluate_operational`, `seed=42`)
 
-| # | Category | Scenario | Status | Local Latency | Estimated RU | Access Pattern |
-| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| 1 | A | Active P1 context lookup | **PASS** | `0.25 ms` | `5.5 RU` | Single-partition MCP point reads (`pk = inc-002`, `svc-gateway`, `catalog`) |
-| 2 | A | SLA response status check | **PASS** | `0.69 ms` | `91.0 RU` | Active incident scan + per-incident MCP context checks |
-| 3 | A | Log `MITIGATE` & transition `inc-003` | **PASS** | `0.49 ms` | `21.0 RU` | Native MCP write + `_etag` rotation (`OPEN → MITIGATED`) |
-| 4 | A | Concurrent `_etag` update (`412`) | **PASS** | `0.39 ms` | `21.5 RU` | Native `If-Match` HTTP `412 Precondition Failed` conflict |
-| 5 | B | Downstream `svc-auth` & Enterprise impact | **PASS** | `0.80 ms` | `82.5 RU` | MCP BFS over denormalized `depended_on_by` + catalog lookup |
-| 6 | B | Upstream resolved runbooks (`svc-checkout`) | **PASS** | `0.59 ms` | `79.5 RU` | MCP BFS over denormalized `depends_on` + incident lookup |
-| 7 | B | Action outcomes (`Token cache exhaustion`) | **PASS** | `0.10 ms` | `89.5 RU` | Cross-partition `Incident` scan + per-partition action fetch + Python `Counter` |
-| 8 | B | Uncovered Tier-0 services | **PASS** | `0.07 ms` | `91.4 RU` | Cross-partition `Service` + `P1 Incident` scan + app-side ranking |
-| 9 | C | 30-day MTTR by criticality | **UNSUPPORTED** | `—` | `—` | No certified SQL analytical views or columnar scan engine |
-| 10 | C | SLA breach rate by customer tier | **UNSUPPORTED** | `—` | `—` | No cross-entity tier SLA joins or governed metric definitions |
-| 11 | C | Top 3 P1 services & root causes | **UNSUPPORTED** | `—` | `—` | No governed BI ranking or deterministic certified SQL views |
-| 12 | C | 90-day escalations by owner team | **UNSUPPORTED** | `—` | `—` | No columnar 90-day action scans or Unity Catalog lineage |
+| # | Category | Scenario | Status | Local Latency | Local RU | Azure Fake RU | Access Pattern |
+| :---: | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| 1 | A | Active P1 context lookup | **PASS** | `0.25 ms` | `5.5 RU` | `8.0 RU` | Single-partition MCP point reads + batched catalog customer lookup (`pk = inc-002`, `svc-gateway`, `catalog`) |
+| 2 | A | SLA response status check | **PASS** | `0.69 ms` | `91.0 RU` | `114.1 RU` | Active incident scan + per-incident MCP context checks |
+| 3 | A | Log `MITIGATE` & transition `inc-003` | **PASS** | `0.49 ms` | `21.0 RU` | `28.5 RU` | Native MCP write + `_etag` rotation (`OPEN → MITIGATED`) |
+| 4 | A | Concurrent `_etag` update (`412`) | **PASS** | `0.39 ms` | `21.5 RU` | `30.5 RU` | Native `If-Match` HTTP `412 Precondition Failed` conflict |
+| 5 | B | Downstream `svc-auth` & Enterprise impact | **PASS** | `0.80 ms` | `82.5 RU` | `100.6 RU` | MCP BFS over denormalized `depended_on_by` + batched catalog lookup |
+| 6 | B | Upstream resolved runbooks (`svc-checkout`) | **PASS** | `0.59 ms` | `79.5 RU` | `97.6 RU` | MCP BFS over denormalized `depends_on` + incident lookup |
+| 7 | B | Action outcomes (`Token cache exhaustion`) | **PASS** | `0.10 ms` | `89.5 RU` | `105.1 RU` | Cross-partition `Incident` scan + per-partition action fetch + Python `Counter` |
+| 8 | B | Uncovered Tier-0 services | **PASS** | `0.07 ms` | `91.4 RU` | `180.2 RU` | Cross-partition `Service` + `P1 Incident` scan + app-side ranking |
+| 9 | C | 30-day MTTR by criticality | **UNSUPPORTED** | `—` | `—` | `—` | No certified SQL analytical views or columnar scan engine |
+| 10 | C | SLA breach rate by customer tier | **UNSUPPORTED** | `—` | `—` | `—` | No cross-entity tier SLA joins or governed metric definitions |
+| 11 | C | Top 3 P1 services & root causes | **UNSUPPORTED** | `—` | `—` | `—` | No governed BI ranking or deterministic certified SQL views |
+| 12 | C | 90-day escalations by owner team | **UNSUPPORTED** | `—` | `—` | `—` | No columnar 90-day action scans or Unity Catalog lineage |
 
 ---
 
 ## 3. Operational Architecture Highlights
 
 - **Single-Container Polymorphic Partitioning (`/pk`):**
-  - `pk = incident_id` co-locates `Incident` and its `AgentAction` log → point context reads (`~5.5–7.5 RU`) and single-partition writes with zero cross-partition overhead.
+  - `pk = incident_id` co-locates `Incident` and its `AgentAction` log → point context reads (`5.5 RU` local / `8.0 RU` offline fake) and single-partition writes with zero cross-partition overhead.
   - `pk = service_id` co-locates denormalized `Service` adjacency lists (`depends_on`, `depended_on_by`, `subscribed_customer_ids`) with embedded `Runbook` documents → single-partition hybrid vector + lexical search.
-  - `pk = "catalog"` stores small, cacheable `Customer`, `SLA`, and `Metadata` records.
+  - `pk = "catalog"` stores small, cacheable `Customer`, `SLA`, and `Metadata` records (multi-customer lookups batch into a single `catalog` partition `ARRAY_CONTAINS` query).
 - **Native Optimistic Concurrency (`_etag` → HTTP `412`):**
-  - `AzureCosmosStore.update_incident_status` enforces `MatchConditions.IfNotModified` on `replace_item`, catching HTTP `412` without an extra RU read.
+  - `AzureCosmosStore.update_incident_status` enforces `MatchConditions.IfNotModified` on `replace_item`, catching HTTP `412` without a post-conflict re-read for `actual_etag`.
   - `OntologyMcpTools` returns a structured conflict payload (`{"status": "conflict", "http_status": 412, "hint": ...}`) so `SupportAgent` re-reads fresh context and retries safely instead of silently overwriting concurrent agent work.
 - **Resilient $0 LLM Stack (`Gemini` → `Ollama` Fallback):**
   - `SupportAgent` injects `ontology://schema` into the system prompt, executes bounded MCP tool-calling loops, and pairs `GeminiLLMClient` (`gemini-2.5-flash`) with `OllamaLLMClient` (`gemma4:e4b`) via `FallbackLLMClient`.
