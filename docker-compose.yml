@@ -1,0 +1,25 @@
+# Local $0 Azure Cosmos DB NoSQL Emulator for Operational Memory (Option A)
+#
+# Start: docker compose up -d
+# Stop:  docker compose down -v
+#
+# Copy .env.example to .env and set COSMOS_KEY to Microsoft's well-known local
+# emulator key from:
+# https://learn.microsoft.com/en-us/azure/cosmos-db/emulator-linux
+
+services:
+  cosmos-emulator:
+    # Pinned vNext preview build for reproducibility; override via COSMOS_EMULATOR_TAG.
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:${COSMOS_EMULATOR_TAG:-vnext-EN20261123}
+    container_name: agent-memory-cosmos
+    ports:
+      - "8081:8081"
+      - "1234:1234"
+    environment:
+      PROTOCOL: http
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 12
