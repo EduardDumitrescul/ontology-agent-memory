@@ -1,0 +1,58 @@
+[
+  {
+    "id": 1,
+    "category": "A",
+    "title": "P1 incident triage & SLA check",
+    "description": "Single-partition read of inc-002 with SLA status and impacted customers.",
+    "prompt": "Investigate inc-002: report its service, severity, current status, elapsed minutes, SLA response state, and impacted customers."
+  },
+  {
+    "id": 2,
+    "category": "A",
+    "title": "Active incident queue prioritization",
+    "description": "Scan all active non-RESOLVED incidents and flag SLA breaches.",
+    "prompt": "List all active incidents ordered by urgency, then check their SLA status and tell me which incidents are breaching or approaching SLA."
+  },
+  {
+    "id": 3,
+    "category": "A",
+    "title": "Live remediation write & _etag transition",
+    "description": "Log a MITIGATE action on inc-003 and transition it to MITIGATED via _etag.",
+    "prompt": "For inc-003, log a MITIGATE agent action summarizing that we scaled the Redis pool with outcome SUCCESS, then update inc-003 status to MITIGATED using its current etag."
+  },
+  {
+    "id": 4,
+    "category": "B",
+    "title": "Downstream blast radius for svc-auth",
+    "description": "Traverse downstream dependencies of svc-auth and list impacted Enterprise customers.",
+    "prompt": "Trace all downstream services that depend on svc-auth, list the impacted Enterprise customers, and report any linked incidents on those downstream services."
+  },
+  {
+    "id": 5,
+    "category": "B",
+    "title": "Upstream root cause & runbook recovery for svc-checkout",
+    "description": "Walk upstream dependencies of svc-checkout and match runbooks for 503 timeouts.",
+    "prompt": "Trace upstream dependencies of svc-checkout, inspect any linked incidents on those upstream services, and find the best runbook for 503 login failures and JWT token cache exhaustion."
+  },
+  {
+    "id": 6,
+    "category": "B",
+    "title": "Hybrid runbook search for svc-gateway",
+    "description": "Single-partition hybrid vector + lexical runbook search on svc-gateway.",
+    "prompt": "Search runbooks for svc-gateway matching TLS certificate expiry and 502 Bad Gateway handshake failures (top 2), and summarize the top recommended recovery steps."
+  },
+  {
+    "id": 7,
+    "category": "A+B",
+    "title": "End-to-end incident response workflow",
+    "description": "Multi-tool loop: triage inc-002, check downstream impact, find runbook, and log DIAGNOSE.",
+    "prompt": "Handle inc-002 end-to-end: check its SLA context, traverse downstream dependencies of its service, find the matching runbook for its root cause, and log a DIAGNOSE action summarizing your findings with outcome IDENTIFIED."
+  },
+  {
+    "id": 8,
+    "category": "C",
+    "title": "Governed BI analytics boundary check",
+    "description": "Demonstrates why Cat C analytics belong on Option B (Databricks + Genie).",
+    "prompt": "Calculate the 30-day MTTR by service criticality and the SLA breach rate by customer tier across all historical incidents."
+  }
+]

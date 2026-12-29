@@ -90,9 +90,10 @@ erDiagram
 
 | Primitive | Signature | Purpose |
 | :--- | :--- | :--- |
-| **Tool (Read)** | `get_incident_context(incident_id)` | Incident + service + SLA + impacted customers + recent actions |
-| **Tool (Read)** | `traverse_dependencies(service_id, depth)` | Walk upstream/downstream service dependencies and linked incidents |
-| **Tool (Read)** | `find_runbooks(service_id, symptom_query)` | Filter by service and match symptoms |
-| **Tool (Write)** | `log_agent_action(incident_id, action_type, summary, outcome)` | Append immutable episodic action |
-| **Tool (Write)** | `update_incident_status(incident_id, new_status, etag)` | Mutate incident state with `_etag` concurrency check |
-| **Resource** | `ontology://schema` | Expose entity types, relationships, and allowed enums |
+| **Tool (Read)** | `get_incident_context(incident_id, as_of?)` | Incident + `_etag` + service + SLA + impacted customers + recent actions |
+| **Tool (Read)** | `list_active_incidents()` | List all non-`RESOLVED` incidents with current `_etag`s, oldest first |
+| **Tool (Read)** | `traverse_dependencies(service_id, depth?, direction?)` | Walk upstream/downstream service dependencies and linked incidents |
+| **Tool (Read)** | `find_runbooks(service_id, symptom_query, top_k?)` | Filter by service and match symptoms via hybrid vector + lexical search |
+| **Tool (Write)** | `log_agent_action(incident_id, action_type, summary, outcome, agent_id?, executed_at?)` | Append immutable episodic action |
+| **Tool (Write)** | `update_incident_status(incident_id, new_status, etag, resolved_at?)` | Mutate incident state with `_etag` concurrency check (`412`) |
+| **Resource** | `ontology://schema` | Expose entity types, relationships, allowed enums, and tool names |

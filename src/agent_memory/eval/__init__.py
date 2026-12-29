@@ -6,10 +6,12 @@ from agent_memory.eval.models import (
     ScenarioStatus,
     format_scorecard,
 )
+from agent_memory.eval.operational_eval import evaluate_operational
 
 __all__ = [
     "ScenarioEvaluation",
     "ScenarioStatus",
     "evaluate_governed",
+    "evaluate_operational",
     "format_scorecard",
 ]
