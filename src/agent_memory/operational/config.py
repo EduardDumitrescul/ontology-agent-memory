@@ -37,6 +37,7 @@ _VALID_BACKENDS = frozenset({"local", "cosmos"})
 _VALID_LLM_MODES = frozenset({"auto", "gemini", "ollama"})
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSY_VALUES = frozenset({"0", "false", "no", "off"})
+_EXPORT_PREFIX_RE = re.compile(r"^export\s+")
 _INLINE_COMMENT_RE = re.compile(r"\s+#")
 
 
@@ -82,8 +83,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("export "):
-            line = line[len("export ") :].strip()
+        line = _EXPORT_PREFIX_RE.sub("", line, count=1)
         if "=" not in line:
             raise ValueError(
                 f"Malformed line {line_no} in {path}: expected KEY=VALUE"
@@ -230,20 +230,46 @@ def _env_or_default(env: Mapping[str, str], key: str, default: str) -> str:
 def _parse_env_value(raw_val: str, path: Path, line_no: int) -> str:
     if not raw_val:
         return ""
-    if raw_val[0] in ("'", '"'):
-        quote = raw_val[0]
-        end_idx = raw_val.find(quote, 1)
+    if raw_val[0] == "'":
+        end_idx = raw_val.find("'", 1)
         if end_idx == -1:
-            raise ValueError(
-                f"Unclosed quote on line {line_no} in {path}"
-            )
+            raise ValueError(f"Unclosed quote on line {line_no} in {path}")
         trailing = raw_val[end_idx + 1 :].strip()
         if trailing and not trailing.startswith("#"):
             raise ValueError(
                 f"Unexpected trailing text after quote on line {line_no} in {path}"
             )
         return raw_val[1:end_idx]
+    if raw_val[0] == '"':
+        return _parse_double_quoted(raw_val, path, line_no)
     return _INLINE_COMMENT_RE.split(raw_val, maxsplit=1)[0].strip()
+
+
+def _parse_double_quoted(raw_val: str, path: Path, line_no: int) -> str:
+    chars: list[str] = []
+    idx = 1
+    while idx < len(raw_val):
+        ch = raw_val[idx]
+        if ch == "\\" and idx + 1 < len(raw_val):
+            nxt = raw_val[idx + 1]
+            if nxt in ('"', "\\"):
+                chars.append(nxt)
+            else:
+                chars.append("\\")
+                chars.append(nxt)
+            idx += 2
+            continue
+        if ch == '"':
+            trailing = raw_val[idx + 1 :].strip()
+            if trailing and not trailing.startswith("#"):
+                raise ValueError(
+                    "Unexpected trailing text after quote on "
+                    f"line {line_no} in {path}"
+                )
+            return "".join(chars)
+        chars.append(ch)
+        idx += 1
+    raise ValueError(f"Unclosed quote on line {line_no} in {path}")
 
 
 def _parse_bool_env(raw: str | None, *, default: bool) -> bool:

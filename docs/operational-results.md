@@ -48,7 +48,7 @@ Both Operational backends (`LocalCosmosStore` and `AzureCosmosStore`) pass the e
   - `AzureCosmosStore.update_incident_status` enforces `MatchConditions.IfNotModified` on `replace_item`, catching HTTP `412` without a post-conflict re-read for `actual_etag`.
   - `OntologyMcpTools` returns a structured conflict payload (`{"status": "conflict", "http_status": 412, "hint": ...}`) so `SupportAgent` re-reads fresh context and retries safely instead of silently overwriting concurrent agent work.
 - **Resilient $0 LLM Stack (`Gemini` → `Ollama` Fallback):**
-  - `SupportAgent` injects `ontology://schema` into the system prompt, executes bounded MCP tool-calling loops, and pairs `GeminiLLMClient` (`gemini-2.5-flash`) with `OllamaLLMClient` (`gemma4:e4b`) via `FallbackLLMClient`.
+  - `SupportAgent` injects `ontology://schema` into the system prompt, executes bounded MCP tool-calling loops, and pairs `GeminiLLMClient` (`gemini-3.5-flash-lite`) with `OllamaLLMClient` (`gemma4:e4b`) via `FallbackLLMClient`.
 
 ---
 

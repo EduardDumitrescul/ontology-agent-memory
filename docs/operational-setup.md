@@ -153,14 +153,15 @@ python -m pytest --basetemp=.pytest_cache/tmp
 
 ### Live Docker Cosmos DB Emulator Integration Test (Opt-in)
 
-With `docker compose up -d` healthy and `.env` populated with `COSMOS_KEY`:
+With `docker compose up -d` healthy and `COSMOS_KEY` set in `.env` (loaded automatically via `load_operational_config()` into isolated `agent_memory_test` / `ontology_test`):
 
 ```powershell
-Get-Content .env | ForEach-Object { if ($_ -match '^([^#=]+)=(.*)$') { Set-Item "Env:$($matches[1].Trim())" $matches[2].Trim() } }
 $env:PYTHONPATH = "src"
 $env:COSMOS_EMULATOR_TEST = "1"
 python -m pytest tests/operational/store/test_cosmos_emulator_integration.py -v --basetemp=.pytest_cache/tmp
 ```
+
+*(Override the test database/container with `COSMOS_TEST_DATABASE` and `COSMOS_TEST_CONTAINER`; the demo `COSMOS_DATABASE`/`COSMOS_CONTAINER` is never touched.)*
 
 ### Standalone FastMCP Server
 

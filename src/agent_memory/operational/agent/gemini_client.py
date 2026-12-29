@@ -1,4 +1,4 @@
-"""Gemini API free-tier LLMClient adapter (`gemini-2.5-flash`)."""
+"""Gemini API free-tier LLMClient adapter (`gemini-3.5-flash-lite`)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from agent_memory.operational.agent.protocols import (
 
 
 class GeminiLLMClient:
-    """`LLMClient` backed by the Google GenAI SDK (`gemini-2.5-flash` free tier)."""
+    """`LLMClient` backed by Google GenAI SDK (`gemini-3.5-flash-lite`)."""
 
     def __init__(
         self,
