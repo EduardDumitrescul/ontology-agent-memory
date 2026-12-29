@@ -8,6 +8,7 @@
 - [Software Architecture](docs/software-architecture.md) — Functional module diagram, `Protocol` boundaries, and SRP package layout.
 - [Databricks Free Edition Setup](databricks/README.md) — Governed track Unity Catalog SQL, Medallion Delta tables, and AI/BI Genie Space instructions.
 - [Governed Evaluation Results](docs/governed-results.md) — Live Databricks + Genie benchmark latency, accuracy, instruction ablation, and Unity Catalog lineage.
+- [Operational Memory Setup](docs/operational-setup.md) — Step-by-step guide to run the Operational track (local mirror, Gemini/Ollama agent, and Docker Cosmos DB Emulator).
 - [Operational Evaluation Results](docs/operational-results.md) — Cosmos DB + MCP benchmark scorecard, RU breakdown, `_etag` 412 concurrency, and side-by-side comparison.
 - [Cosmos DB Local Emulator](docker-compose.yml) — Zero-cost Docker setup for the Azure Cosmos DB Linux Emulator.
 
